@@ -134,6 +134,7 @@ enum WindowControl {
     static func isStillHung(_ window: HungWindow) -> Bool {
         var value: CFTypeRef?
         let error = AXUIElementCopyAttributeValue(window.element, "AXMinimized" as CFString, &value)
+        windowLog.notice("isStillHung '\(window.title, privacy: .public)': error \(error.rawValue, privacy: .public), value \(String(describing: value), privacy: .public)")
         switch error {
         case .success: return (value as? Bool) ?? true
         case .invalidUIElement: return false

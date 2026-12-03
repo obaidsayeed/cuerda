@@ -78,6 +78,7 @@ final class RopeModel {
 
     func remove(_ id: UUID) {
         guard let i = items.firstIndex(where: { $0.id == id }) else { return }
+        windowLog.notice("remove: \(self.items[i].kind.rawValue, privacy: .public) '\(self.items[i].window?.title ?? self.items[i].url.lastPathComponent, privacy: .public)'")
         items.remove(at: i)
         Picture.forget(id)
         changed()
@@ -88,6 +89,7 @@ final class RopeModel {
         let before = items.count
         items.removeAll { item in
             guard let w = item.window, CFEqual(w.element, element) else { return false }
+            windowLog.notice("removeCards: removing '\(w.title, privacy: .public)'")
             Picture.forget(item.id)
             return true
         }
@@ -104,6 +106,7 @@ final class RopeModel {
         for var item in items {
             if item.kind == .window {
                 if let w = item.window, canCheckWindows, !WindowControl.isStillHung(w) {
+                    windowLog.notice("prune: removing card '\(w.title, privacy: .public)'")
                     Picture.forget(item.id)
                     didChange = true
                 } else {
@@ -129,6 +132,7 @@ final class RopeModel {
             Picture.forget(item.id)
             didChange = true
         }
+        windowLog.notice("prune: \(self.items.count, privacy: .public) items before, \(kept.count, privacy: .public) after, windows checked \(canCheckWindows, privacy: .public)")
         if didChange {
             items = kept
             changed()

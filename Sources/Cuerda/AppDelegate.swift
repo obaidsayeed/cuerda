@@ -66,6 +66,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// One rope per screen, keyed by a stable display ID. Existing ropes move to their
     /// screen's new object; ropes for screens that are gone hand their windows on.
     private func rebuildScreens() {
+        windowLog.notice("rebuildScreens: \(NSScreen.screens.count, privacy: .public) screens, \(self.controllers.count, privacy: .public) ropes")
         var seen: [String: Int] = [:]
         var wanted: [(id: String, screen: NSScreen)] = []
         for screen in NSScreen.screens {
@@ -219,6 +220,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let appURL = NSRunningApplication(processIdentifier: dragged.pid)?.bundleURL
             ?? URL(fileURLWithPath: "/Applications", isDirectory: true)
         let item = controller.model.hang(window, appURL: appURL, at: index)
+        windowLog.notice("hung card '\(window.title, privacy: .public)' on rope \(controller.id, privacy: .public); rope now has \(controller.model.items.count, privacy: .public) items")
         controller.view.setPlace(item.id, landing)
         controller.peek(for: 1.5)
     }
