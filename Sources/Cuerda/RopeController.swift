@@ -101,6 +101,7 @@ final class RopeController {
     func close() {
         trackingTimer?.invalidate()
         trackingTimer = nil
+        view.sleep()
         panel.orderOut(nil)
         panel.close()
     }

@@ -223,7 +223,8 @@ final class RopeView: NSView, NSDraggingSource {
         self.timer = timer
     }
 
-    private func sleep() {
+    /// Stops the animation. Also used when the rope's screen goes away.
+    func sleep() {
         timer?.invalidate()
         timer = nil
     }
