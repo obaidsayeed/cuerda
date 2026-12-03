@@ -1,5 +1,9 @@
 import AppKit
 import ServiceManagement
+import os
+
+/// Diagnostics for the window-hanging path. Read with: log stream --predicate 'subsystem == "app.cuerda.Cuerda"'
+let windowLog = Logger(subsystem: "app.cuerda.Cuerda", category: "windows")
 
 /// Keeps a rope on every screen and coordinates them: drags, hovering in the menu
 /// bar, screenshots, the menu bar item, and hanging windows.
@@ -148,7 +152,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         switch drag {
         case .pasteboard:
             controllerUnderPointer()?.reveal()
-        case .window:
+        case .window(let w):
+            windowLog.notice("window drag began: id \(w.id, privacy: .public) pid \(w.pid, privacy: .public)")
             lowestY = NSEvent.mouseLocation.y
             isArmed = false
             windowHover = nil
@@ -171,9 +176,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             windowHover = nil
             isArmed = false
         }
-        guard case .window(let dragged) = drag, isArmed, let controller = windowHover else { return }
+        guard case .window(let dragged) = drag else { return }
+        windowLog.notice("window drag ended: armed \(self.isArmed, privacy: .public) over a rope's band \(self.windowHover != nil, privacy: .public)")
+        guard isArmed, let controller = windowHover else { return }
         let p = controller.local(NSEvent.mouseLocation)
-        guard controller.view.isInWindowDropZone(p) else { return }
+        let inZone = controller.view.isInWindowDropZone(p)
+        windowLog.notice("release at local (\(Int(p.x), privacy: .public), \(Int(p.y), privacy: .public)), \(controller.view.debugRope(at: p.x), privacy: .public), in drop zone \(inZone, privacy: .public)")
+        guard inZone else { return }
         hangWindow(dragged, on: controller, at: controller.view.slotsLeft(of: p.x),
                    landing: controller.view.ropeIndex(nearestX: p.x))
     }
@@ -183,7 +192,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func windowDragMoved() {
         let p = NSEvent.mouseLocation
         lowestY = min(lowestY, p.y)
-        if p.y - lowestY >= 100 { isArmed = true }
+        if p.y - lowestY >= 100 && !isArmed {
+            isArmed = true
+            windowLog.notice("window drag armed")
+        }
 
         var target: RopeController?
         if isArmed, let screen = NSScreen.under(p), let controller = controller(for: screen) {

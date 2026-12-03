@@ -99,25 +99,30 @@ enum WindowControl {
             Settings.askedForAccessibility = true
             _ = isAllowed(ask: true)
         } else if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-            NSWorkspace.shared.open(url)
+            let opened = NSWorkspace.shared.open(url)
+            windowLog.notice("opened Accessibility settings: \(opened, privacy: .public)")
         }
     }
 
     /// Minimizes a dragged window and returns what the card needs, or nil if it can't.
     static func hang(_ dragged: DraggedWindow) -> HungWindow? {
         guard isAllowed(ask: false) else {
+            windowLog.notice("hang: Accessibility not allowed")
             askOrOpenSettings()
             return nil
         }
         let app = AXUIElementCreateApplication(dragged.pid)
         guard let element = findWindow(dragged, in: app) else {
+            windowLog.notice("hang: no Accessibility window found for id \(dragged.id, privacy: .public)")
             NSSound.beep()
             return nil
         }
         let title = copy(element, "AXTitle") as? String ?? ""
         // Back to where it was before the drag, so that's where it returns from the Dock.
         setPosition(element, dragged.frame.origin)
-        guard setBool(element, "AXMinimized", true) == .success else {
+        let minimized = setBool(element, "AXMinimized", true)
+        windowLog.notice("hang: minimize result \(minimized.rawValue, privacy: .public)")
+        guard minimized == .success else {
             NSSound.beep()
             return nil
         }

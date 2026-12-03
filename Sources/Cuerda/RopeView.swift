@@ -187,6 +187,11 @@ final class RopeView: NSView, NSDraggingSource {
         return p.y >= y - 60 && p.y <= y + 140
     }
 
+    /// A short description of the rope at an x position, for diagnostics.
+    func debugRope(at x: CGFloat) -> String {
+        "rope y \(Int(ropeY(at: x))), ends \(Int(physics.left.x))...\(Int(physics.right.x)), drop \(String(format: "%.2f", drop))"
+    }
+
     /// Close enough to the hanging rope to hang a window there.
     func isInWindowDropZone(_ p: NSPoint) -> Bool {
         guard isHanging else { return false }
