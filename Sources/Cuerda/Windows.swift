@@ -78,6 +78,8 @@ struct HungWindow {
     let app: AXUIElement
     let pid: pid_t
     let title: String
+    /// The window server's number for the window.
+    let windowID: CGWindowID
     /// Where the window was before it was dragged up.
     let frame: CGRect
 }
@@ -126,20 +128,32 @@ enum WindowControl {
             NSSound.beep()
             return nil
         }
-        return HungWindow(element: element, app: app, pid: dragged.pid, title: title, frame: dragged.frame)
+        return HungWindow(element: element, app: app, pid: dragged.pid, title: title,
+                          windowID: dragged.id, frame: dragged.frame)
     }
 
     /// Whether the window is still minimized. Only a window that's gone counts as
-    /// not hung; a busy app or a timeout means it's still there.
+    /// not hung; a busy app or a timeout means it's still there. With Stage Manager
+    /// on, a minimized window is set aside as a small thumbnail and reported as not
+    /// minimized, so a thumbnail-sized window also counts as hung.
     static func isStillHung(_ window: HungWindow) -> Bool {
         var value: CFTypeRef?
         let error = AXUIElementCopyAttributeValue(window.element, "AXMinimized" as CFString, &value)
         windowLog.notice("isStillHung '\(window.title, privacy: .public)': error \(error.rawValue, privacy: .public), value \(String(describing: value), privacy: .public)")
         switch error {
-        case .success: return (value as? Bool) ?? true
+        case .success: return (value as? Bool) ?? true || isSetAside(window)
         case .invalidUIElement: return false
         default: return true
         }
+    }
+
+    /// Whether the window server shows the window at less than half its original
+    /// width and height, as Stage Manager shows a window it has set aside.
+    private static func isSetAside(_ window: HungWindow) -> Bool {
+        guard let bounds = windowBounds(window.windowID) else { return false }
+        let setAside = bounds.width < window.frame.width * 0.5 && bounds.height < window.frame.height * 0.5
+        windowLog.notice("isSetAside '\(window.title, privacy: .public)': bounds \(Int(bounds.width), privacy: .public)x\(Int(bounds.height), privacy: .public), original \(Int(window.frame.width), privacy: .public)x\(Int(window.frame.height), privacy: .public), set aside \(setAside, privacy: .public)")
+        return setAside
     }
 
     /// Puts a window back: under `point` (top-left coordinates) if given, otherwise
