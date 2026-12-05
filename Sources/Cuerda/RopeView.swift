@@ -27,8 +27,12 @@ final class RopeView: NSView, NSDraggingSource {
 
     static let pendulum: CGFloat = 46
     static let iconSize = CGSize(width: 62, height: 62)
+    /// A window without a picture: a card with its app's icon and its title.
     static let cardSize = CGSize(width: 116, height: 92)
+    /// The box that pictures of images and file pages fit in.
     static let pictureBox = CGSize(width: 108, height: 80)
+    /// The box that pictures of windows fit in. About as big as a card.
+    static let windowBox = CGSize(width: 128, height: 92)
 
     let model: RopeModel
     weak var controller: RopeController?
@@ -62,6 +66,14 @@ final class RopeView: NSView, NSDraggingSource {
         super.init(frame: .zero)
         let promises = NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) }
         registerForDraggedTypes([.fileURL, .cuerdaWindow] + promises)
+        NotificationCenter.default.addObserver(self, selector: #selector(pictureChanged(_:)),
+                                               name: Picture.didChange, object: nil)
+    }
+
+    /// A picture arrived later, so an item of this rope may change its size.
+    @objc private func pictureChanged(_ note: Notification) {
+        guard let id = note.object as? UUID, model.items.contains(where: { $0.id == id }) else { return }
+        wake()
     }
 
     required init?(coder: NSCoder) {
@@ -146,20 +158,39 @@ final class RopeView: NSView, NSDraggingSource {
         physics.points[physics.index(nearestX: x)].y
     }
 
+    /// How big an item hangs: its picture fitted in its box, or its icon or card.
     private func bodySize(_ item: RopeItem) -> CGSize {
         switch item.kind {
-        case .window: return Self.cardSize
-        case .image:
-            let size = Picture.of(item).size
-            guard size.width > 0, size.height > 0 else { return Self.iconSize }
-            let scale = min(Self.pictureBox.width / size.width, Self.pictureBox.height / size.height)
-            return CGSize(width: (size.width * scale).rounded(), height: (size.height * scale).rounded())
-        case .app, .file: return Self.iconSize
+        case .window:
+            guard let picture = Picture.content(of: item) else { return Self.cardSize }
+            return Self.fit(picture.size, in: Self.windowBox) ?? Self.cardSize
+        case .image, .file:
+            guard let picture = Picture.content(of: item) else { return Self.iconSize }
+            return Self.fit(picture.size, in: Self.pictureBox) ?? Self.iconSize
+        case .app:
+            return Self.iconSize
         }
+    }
+
+    /// `size` scaled to fit in `box` with its shape kept, in whole points, at least
+    /// 8 pt a side; nil for an empty size.
+    static func fit(_ size: CGSize, in box: CGSize) -> CGSize? {
+        guard size.width > 0, size.height > 0 else { return nil }
+        let scale = min(box.width / size.width, box.height / size.height)
+        return CGSize(width: max(8, (size.width * scale).rounded()), height: max(8, (size.height * scale).rounded()))
     }
 
     private static func clickArea(anchor: CGPoint, size: CGSize) -> CGRect {
         CGRect(x: anchor.x - size.width / 2 - 8, y: anchor.y - 6, width: size.width + 16, height: size.height + 26)
+    }
+
+    /// Where an item's body hangs now, without its swing, in this view's coordinates.
+    func bodyFrame(of id: UUID) -> CGRect? {
+        let items = model.items
+        guard let k = items.firstIndex(where: { $0.id == id }) else { return nil }
+        let anchor = physics.point(at: place(of: items[k], target: targets()[k]))
+        let size = bodySize(items[k])
+        return CGRect(x: anchor.x - size.width / 2, y: anchor.y + 14 - 2, width: size.width, height: size.height)
     }
 
     /// The item under a point, topmost first.
@@ -378,25 +409,7 @@ final class RopeView: NSView, NSDraggingSource {
         ctx.scaleBy(x: scale, y: scale)
 
         let body = CGRect(x: -size.width / 2, y: 14 - 2, width: size.width, height: size.height)
-        let picture = Picture.of(item)
-        switch item.kind {
-        case .app, .file:
-            Self.withShadow(alpha: 0.32, blur: 7, offset: NSSize(width: 0, height: -4)) {
-                picture.draw(in: body, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
-            }
-        case .image:
-            let frame = NSBezierPath(roundedRect: body.insetBy(dx: -4, dy: -4), xRadius: 5, yRadius: 5)
-            Self.withShadow(alpha: 0.32, blur: 7, offset: NSSize(width: 0, height: -4)) {
-                NSColor.white.setFill()
-                frame.fill()
-            }
-            NSGraphicsContext.saveGraphicsState()
-            NSBezierPath(roundedRect: body, xRadius: 2, yRadius: 2).addClip()
-            picture.draw(in: body, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
-            NSGraphicsContext.restoreGraphicsState()
-        case .window:
-            Self.drawCard(title: Self.cardTitle(item), icon: picture, in: body, shadow: true)
-        }
+        Self.drawBody(of: item, in: body, cornerScale: 1)
         Self.drawPin()
         NSGraphicsContext.restoreGraphicsState()
 
@@ -445,6 +458,85 @@ final class RopeView: NSView, NSDraggingSource {
         shadow(alpha: alpha, blur: blur, offset: offset).set()
         draw()
         NSGraphicsContext.restoreGraphicsState()
+    }
+
+    /// Draws what an item looks like, in `r`: a picture of what is in it, or else its
+    /// icon or card. The small window draws the same, bigger, with `cornerScale` 2.
+    /// Expects a flipped context.
+    static func drawBody(of item: RopeItem, in r: CGRect, cornerScale: CGFloat) {
+        let content = Picture.content(of: item)
+        switch item.kind {
+        case .app:
+            drawIcon(Picture.icon(of: item), in: r)
+        case .file:
+            if let content { drawPage(content, in: r) } else { drawIcon(Picture.icon(of: item), in: r) }
+        case .image:
+            if let content { drawPhoto(content, in: r) } else { drawIcon(Picture.icon(of: item), in: r) }
+        case .window:
+            if let content {
+                drawWindowPicture(content, in: r, radius: 3.5 * cornerScale, shadow: true)
+            } else {
+                drawCard(title: cardTitle(item), icon: Picture.icon(of: item), in: r, shadow: true)
+            }
+        }
+    }
+
+    private static func drawImage(_ image: NSImage, in r: CGRect) {
+        image.draw(in: r, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true,
+                   hints: [.interpolation: NSNumber(value: NSImageInterpolation.high.rawValue)])
+    }
+
+    /// An app's or file's icon, with a shadow.
+    static func drawIcon(_ icon: NSImage, in r: CGRect) {
+        withShadow(alpha: 0.32, blur: 7, offset: NSSize(width: 0, height: -4)) {
+            drawImage(icon, in: r)
+        }
+    }
+
+    /// An image, in a white frame like a photo print.
+    static func drawPhoto(_ picture: NSImage, in r: CGRect) {
+        let frame = NSBezierPath(roundedRect: r.insetBy(dx: -4, dy: -4), xRadius: 5, yRadius: 5)
+        withShadow(alpha: 0.32, blur: 7, offset: NSSize(width: 0, height: -4)) {
+            NSColor.white.setFill()
+            frame.fill()
+        }
+        NSGraphicsContext.saveGraphicsState()
+        NSBezierPath(roundedRect: r, xRadius: 2, yRadius: 2).addClip()
+        drawImage(picture, in: r)
+        NSGraphicsContext.restoreGraphicsState()
+    }
+
+    /// A file's first page, like a sheet of paper: white, with a thin edge and a shadow.
+    static func drawPage(_ picture: NSImage, in r: CGRect) {
+        withShadow(alpha: 0.32, blur: 7, offset: NSSize(width: 0, height: -4)) {
+            NSColor.white.setFill()
+            NSBezierPath(rect: r).fill()
+        }
+        drawImage(picture, in: r)
+        NSColor.black.withAlphaComponent(0.2).setStroke()
+        let edge = NSBezierPath(rect: r.insetBy(dx: 0.25, dy: 0.25))
+        edge.lineWidth = 0.5
+        edge.stroke()
+    }
+
+    /// A picture of a window, with round corners, a thin edge and, if asked, a shadow.
+    static func drawWindowPicture(_ picture: NSImage, in r: CGRect, radius: CGFloat, shadow: Bool) {
+        let shape = NSBezierPath(roundedRect: r, xRadius: radius, yRadius: radius)
+        if shadow {
+            withShadow(alpha: 0.32, blur: 7, offset: NSSize(width: 0, height: -4)) {
+                NSColor.white.setFill()
+                shape.fill()
+            }
+        }
+        NSGraphicsContext.saveGraphicsState()
+        shape.addClip()
+        drawImage(picture, in: r)
+        NSGraphicsContext.restoreGraphicsState()
+        NSColor.black.withAlphaComponent(0.28).setStroke()
+        let edge = NSBezierPath(roundedRect: r.insetBy(dx: 0.25, dy: 0.25), xRadius: max(radius - 0.25, 0),
+                                yRadius: max(radius - 0.25, 0))
+        edge.lineWidth = 0.5
+        edge.stroke()
     }
 
     /// The window's title, or its app's name if it has none.
@@ -548,11 +640,11 @@ final class RopeView: NSView, NSDraggingSource {
             menu.addItem(ClosureItem("Show in Finder") {
                 NSWorkspace.shared.activateFileViewerSelecting([item.url])
             })
-            menu.addItem(.separator())
-            menu.addItem(ClosureItem("Take Off the Rope") {
-                model.remove(item.id)
-            })
         }
+        menu.addItem(.separator())
+        menu.addItem(ClosureItem("Take Off the Rope") {
+            coordinator.takeOff(item, from: model)
+        })
         controller.isShowingMenu = true
         NSMenu.popUpContextMenu(menu, with: event, for: self)
         controller.isShowingMenu = false
@@ -574,16 +666,24 @@ final class RopeView: NSView, NSDraggingSource {
         let anchor = physics.point(at: places[item.id] ?? 0)
         let size = bodySize(item)
         let frame = CGRect(x: anchor.x - size.width / 2, y: anchor.y + 14 - 2, width: size.width, height: size.height)
-        let picture = Picture.of(item)
+        let content = Picture.content(of: item)
+        let icon = Picture.icon(of: item)
         let image: NSImage
-        if item.kind == .window {
+        switch item.kind {
+        case .window:
             let title = Self.cardTitle(item)
             image = NSImage(size: size, flipped: true) { rect in
-                RopeView.drawCard(title: title, icon: picture, in: rect, shadow: false)
+                if let content {
+                    RopeView.drawWindowPicture(content, in: rect, radius: 3.5, shadow: false)
+                } else {
+                    RopeView.drawCard(title: title, icon: icon, in: rect, shadow: false)
+                }
                 return true
             }
-        } else {
-            image = picture
+        case .file, .image:
+            image = content ?? icon
+        case .app:
+            image = icon
         }
 
         let dragging = NSDraggingItem(pasteboardWriter: writer)
@@ -624,7 +724,7 @@ final class RopeView: NSView, NSDraggingSource {
                 let local = convert(window.convertPoint(fromScreen: screenPoint), from: nil)
                 if isNearRope(local) { return }
             }
-            controller?.coordinator.showWindow(item, at: screenPoint)
+            controller?.coordinator.putBack(item, at: screenPoint, raise: true, reason: "dragged off the rope")
             return
         }
         if !NSEvent.modifierFlags.contains(.option) {

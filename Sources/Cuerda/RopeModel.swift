@@ -61,6 +61,7 @@ final class RopeModel {
             let same = other.id == item.id || (item.kind != .window && other.kind != .window && other.url == item.url)
             if same {
                 items.remove(at: i)
+                if other.id != item.id { Picture.forget(other.id) }
                 if i < target { target -= 1 }
             }
         }
@@ -76,11 +77,13 @@ final class RopeModel {
         changed()
     }
 
-    func remove(_ id: UUID) {
+    /// Takes an item off this rope. An item moving to another rope keeps its picture:
+    /// a minimized window can't be pictured again.
+    func remove(_ id: UUID, keepingPicture: Bool = false) {
         guard let i = items.firstIndex(where: { $0.id == id }) else { return }
-        windowLog.notice("remove: \(self.items[i].kind.rawValue, privacy: .public) '\(self.items[i].window?.title ?? self.items[i].url.lastPathComponent, privacy: .public)'")
+        windowLog.notice("remove: \(self.items[i].kind.rawValue, privacy: .public) '\(self.items[i].window?.title ?? self.items[i].url.lastPathComponent, privacy: .public)'\(keepingPicture ? " (moving to another rope)" : "", privacy: .public)")
         items.remove(at: i)
-        Picture.forget(id)
+        if !keepingPicture { Picture.forget(id) }
         changed()
     }
 
@@ -96,20 +99,35 @@ final class RopeModel {
         if items.count != before { changed() }
     }
 
-    /// Lets go of windows that are no longer hung and files that are gone. Files that
+    /// Lets go of windows that are closed and files that are gone. A window that is
+    /// back on the screen keeps its card, and Cuerda notes where it is now. Files that
     /// moved are followed; files on a drive that isn't mounted stay until it's back.
     func prune() {
         let fm = FileManager.default
         let canCheckWindows = WindowControl.isAllowed(ask: false)
         var didChange = false
+        var framesMoved = false
         var kept: [RopeItem] = []
         for var item in items {
             if item.kind == .window {
-                if let w = item.window, canCheckWindows, !WindowControl.isStillHung(w) {
-                    windowLog.notice("prune: removing card '\(w.title, privacy: .public)'")
+                guard let w = item.window, canCheckWindows else {
+                    kept.append(item)
+                    continue
+                }
+                switch WindowControl.state(of: w) {
+                case .gone:
+                    windowLog.notice("prune: removing card '\(w.title, privacy: .public)': the window closed or its app quit")
                     Picture.forget(item.id)
                     didChange = true
-                } else {
+                case .onScreen(let frame):
+                    if frame != w.frame {
+                        item.window?.frame = frame
+                        framesMoved = true
+                    }
+                    // Its picture wasn't ready in time when it was hung: take it now.
+                    if Picture.content(of: item) == nil { takePicture(of: item.id, window: w.windowID) }
+                    kept.append(item)
+                case .minimized, .setAside, .unknown:
                     kept.append(item)
                 }
                 continue
@@ -136,10 +154,24 @@ final class RopeModel {
         if didChange {
             items = kept
             changed()
+        } else if framesMoved {
+            // Only where windows go back to changed: nothing to save or redraw.
+            items = kept
         }
     }
 
     // MARK: Helpers
+
+    /// Takes a picture of a card's window, while the window is on the screen.
+    private func takePicture(of id: UUID, window: CGWindowID) {
+        WindowPicture.capture(window, timeout: 2) { [weak self] picture in
+            // The card may have come off, or got a picture, while this one was taken.
+            guard let self, let picture, let item = self.items.first(where: { $0.id == id }),
+                  Picture.content(of: item) == nil
+            else { return }
+            Picture.setContent(picture, for: id)
+        }
+    }
 
     private func clampedIndex(_ index: Int) -> Int {
         min(max(index, 0), items.count)

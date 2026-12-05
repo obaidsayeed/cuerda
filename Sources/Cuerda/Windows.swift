@@ -72,7 +72,8 @@ struct DraggedWindow {
     }
 }
 
-/// A window minimized onto the rope.
+/// A window hung on the rope. It stays there when it's shown again, until its card
+/// is taken off or the window closes.
 struct HungWindow {
     let element: AXUIElement
     let app: AXUIElement
@@ -80,8 +81,81 @@ struct HungWindow {
     let title: String
     /// The window server's number for the window.
     let windowID: CGWindowID
-    /// Where the window was before it was dragged up.
-    let frame: CGRect
+    /// Where the window was before it was dragged up, at its size then, or where
+    /// Cuerda last saw it on the screen at its full size. Tells a set-aside window
+    /// from a full-size one, and is where it goes back if Accessibility can't say.
+    var frame: CGRect
+}
+
+/// What Cuerda can tell about a hung window.
+enum WindowState: Equatable {
+    /// Closed, or its app has quit. Its card comes off.
+    case gone
+    /// Minimized into the Dock.
+    case minimized
+    /// With Stage Manager on: not minimized, but shown at less than half its saved
+    /// size, as Stage Manager shows a window it has set aside. A window the user made
+    /// that small looks the same, so Cuerda never moves a window in this state.
+    case setAside
+    /// On the screen at its full size, with this frame.
+    case onScreen(CGRect)
+    /// The app didn't answer in time, or the window server doesn't know the window.
+    case unknown
+
+    /// What reading the window's AXMinimized gave.
+    enum Minimized: Equatable {
+        case yes, no
+        /// The window is gone.
+        case invalid
+        /// Any other error, such as a busy app.
+        case failed
+    }
+
+    /// Decides the state from what Accessibility and the window server report.
+    /// `bounds` is the window server's frame for the window, if it knows it.
+    static func decide(appRunning: Bool, minimized: Minimized, bounds: CGRect?,
+                       saved: CGRect, stageManager: Bool) -> WindowState {
+        guard appRunning else { return .gone }
+        switch minimized {
+        case .invalid: return .gone
+        case .failed: return .unknown
+        case .yes: return .minimized
+        case .no:
+            guard let bounds else { return .unknown }
+            // With Stage Manager on, a minimized window is set aside as a small
+            // thumbnail and reported as not minimized.
+            if stageManager && isSetAside(bounds, saved: saved) { return .setAside }
+            return .onScreen(bounds)
+        }
+    }
+
+    /// Whether the window is shown at less than half its saved width and height, as
+    /// Stage Manager shows a window it has set aside.
+    static func isSetAside(_ bounds: CGRect, saved: CGRect) -> Bool {
+        bounds.width < saved.width * 0.5 && bounds.height < saved.height * 0.5
+    }
+}
+
+/// How to show a hung window, from its state.
+enum ShowPlan: Equatable {
+    /// It's gone: there's nothing to show.
+    case nothing
+    /// It's on the screen already: only bring it forward, never move it.
+    case bringForward
+    /// The app didn't answer, or Stage Manager has set the window aside: unminimize
+    /// it where it is, without moving it.
+    case unminimizeInPlace
+    /// Move it to where it was (or under the drop point) and unminimize it.
+    case place
+
+    static func decide(_ state: WindowState, hasDropPoint: Bool) -> ShowPlan {
+        switch state {
+        case .gone: return .nothing
+        case .onScreen: return hasDropPoint ? .place : .bringForward
+        case .unknown, .setAside: return hasDropPoint ? .place : .unminimizeInPlace
+        case .minimized: return .place
+        }
+    }
 }
 
 /// Hangs windows and puts them back, through Accessibility.
@@ -122,6 +196,8 @@ enum WindowControl {
         let title = copy(element, "AXTitle") as? String ?? ""
         // Back to where it was before the drag, so that's where it returns from the Dock.
         setPosition(element, dragged.frame.origin)
+        // Its size now, not at the press: a tiled window changes size as its drag begins.
+        let frame = CGRect(origin: dragged.frame.origin, size: size(of: element) ?? dragged.frame.size)
         let minimized = setBool(element, "AXMinimized", true)
         windowLog.notice("hang: minimize result \(minimized.rawValue, privacy: .public)")
         guard minimized == .success else {
@@ -129,36 +205,62 @@ enum WindowControl {
             return nil
         }
         return HungWindow(element: element, app: app, pid: dragged.pid, title: title,
-                          windowID: dragged.id, frame: dragged.frame)
+                          windowID: dragged.id, frame: frame)
     }
 
-    /// Whether the window is still minimized. Only a window that's gone counts as
-    /// not hung; a busy app or a timeout means it's still there. With Stage Manager
-    /// on, a minimized window is set aside as a small thumbnail and reported as not
-    /// minimized, so a thumbnail-sized window also counts as hung.
-    static func isStillHung(_ window: HungWindow) -> Bool {
+    /// Whether Stage Manager is on. It sets windows aside as small thumbnails.
+    static var stageManagerIsOn: Bool {
+        UserDefaults(suiteName: "com.apple.WindowManager")?.bool(forKey: "GloballyEnabled") ?? false
+    }
+
+    /// Whether the window is gone, hidden or on the screen. Only a closed window or a
+    /// quit app counts as gone; a busy app or a timeout counts as unknown.
+    static func state(of window: HungWindow) -> WindowState {
+        let running = NSRunningApplication(processIdentifier: window.pid).map { !$0.isTerminated } ?? false
+        guard running else {
+            windowLog.notice("state '\(window.title, privacy: .public)': its app has quit")
+            return .gone
+        }
         var value: CFTypeRef?
         let error = AXUIElementCopyAttributeValue(window.element, "AXMinimized" as CFString, &value)
-        windowLog.notice("isStillHung '\(window.title, privacy: .public)': error \(error.rawValue, privacy: .public), value \(String(describing: value), privacy: .public)")
+        let minimized: WindowState.Minimized
         switch error {
-        case .success: return (value as? Bool) ?? true || isSetAside(window)
-        case .invalidUIElement: return false
-        default: return true
+        case .success:
+            if let flag = value as? Bool { minimized = flag ? .yes : .no } else { minimized = .failed }
+        case .invalidUIElement:
+            minimized = .invalid
+        default:
+            minimized = .failed
         }
-    }
-
-    /// Whether the window server shows the window at less than half its original
-    /// width and height, as Stage Manager shows a window it has set aside.
-    private static func isSetAside(_ window: HungWindow) -> Bool {
-        guard let bounds = windowBounds(window.windowID) else { return false }
-        let setAside = bounds.width < window.frame.width * 0.5 && bounds.height < window.frame.height * 0.5
-        windowLog.notice("isSetAside '\(window.title, privacy: .public)': bounds \(Int(bounds.width), privacy: .public)x\(Int(bounds.height), privacy: .public), original \(Int(window.frame.width), privacy: .public)x\(Int(window.frame.height), privacy: .public), set aside \(setAside, privacy: .public)")
-        return setAside
+        let bounds = windowBounds(window.windowID)
+        let state = WindowState.decide(appRunning: true, minimized: minimized, bounds: bounds,
+                                       saved: window.frame, stageManager: stageManagerIsOn)
+        windowLog.notice("state '\(window.title, privacy: .public)': error \(error.rawValue, privacy: .public), value \(String(describing: value), privacy: .public), bounds \(bounds.map { "\(Int($0.width))x\(Int($0.height))" } ?? "none", privacy: .public), saved \(Int(window.frame.width), privacy: .public)x\(Int(window.frame.height), privacy: .public), \(String(describing: state), privacy: .public)")
+        return state
     }
 
     /// Puts a window back: under `point` (top-left coordinates) if given, otherwise
-    /// where it was. The caller removes the card.
-    static func show(_ window: HungWindow, at point: CGPoint?, raise: Bool = true) {
+    /// where it was. A window that's on the screen already is only brought forward,
+    /// never moved. The caller decides whether the card stays. Returns what it did;
+    /// `.nothing` means the window is gone.
+    @discardableResult
+    static func show(_ window: HungWindow, at point: CGPoint?, raise: Bool = true) -> ShowPlan {
+        let plan = ShowPlan.decide(state(of: window), hasDropPoint: point != nil)
+        windowLog.notice("show '\(window.title, privacy: .public)': \(String(describing: plan), privacy: .public)")
+        switch plan {
+        case .nothing:
+            return plan
+        case .bringForward:
+            if raise { self.raise(window) }
+            return plan
+        case .unminimizeInPlace:
+            setBool(window.element, "AXMinimized", false)
+            if raise { self.raise(window) }
+            return plan
+        case .place:
+            break
+        }
+
         let size = self.size(of: window.element) ?? window.frame.size
         var origin: CGPoint
         if let point {
@@ -170,7 +272,9 @@ enum WindowControl {
                 origin.y = min(max(origin.y, visible.minY), visible.maxY - 60)
             }
         } else {
-            origin = window.frame.origin
+            // A minimized window keeps its place: where Cuerda put it before it hung it,
+            // or where the user moved it since. The saved frame is only a fallback.
+            origin = position(of: window.element) ?? window.frame.origin
             let frame = CGRect(origin: origin, size: size)
             let onAScreen = NSScreen.screens.contains { ScreenSpace.topLeft($0.frame).intersects(frame) }
             if !onAScreen, let main = NSScreen.screens.first {
@@ -196,6 +300,7 @@ enum WindowControl {
                 }
             }
         }
+        return plan
     }
 
     /// Brings the window forward. Activation requests don't work from a background

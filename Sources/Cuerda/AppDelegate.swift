@@ -54,6 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        // Hidden windows go back where they were. Windows on the screen stay as they are.
         for controller in controllers {
             for item in controller.model.items {
                 if let window = item.window { WindowControl.show(window, at: nil, raise: false) }
@@ -172,8 +173,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func dragEnded(_ drag: DragWatcher.Drag) {
+        // A rope that is about to get a window's card keeps its gap until the card hangs.
+        var hanging: RopeController?
         defer {
-            for controller in controllers { controller.view.setGap(nil) }
+            for controller in controllers where controller !== hanging { controller.view.setGap(nil) }
             windowHover = nil
             isArmed = false
         }
@@ -184,6 +187,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let inZone = controller.view.isInWindowDropZone(p)
         windowLog.notice("release at local (\(Int(p.x), privacy: .public), \(Int(p.y), privacy: .public)), \(controller.view.debugRope(at: p.x), privacy: .public), in drop zone \(inZone, privacy: .public)")
         guard inZone else { return }
+        hanging = controller
         hangWindow(dragged, on: controller, at: controller.view.slotsLeft(of: p.x),
                    landing: controller.view.ropeIndex(nearestX: p.x))
     }
@@ -214,15 +218,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    /// Takes the window's picture first, because a minimized window can't be pictured,
+    /// then minimizes it and hangs its card. Waits at most 0.8 s for the picture;
+    /// without one, the card shows the app's icon and the title.
     private func hangWindow(_ dragged: DraggedWindow, on controller: RopeController, at index: Int, landing: CGFloat) {
+        guard WindowControl.isAllowed(ask: false) else {
+            controller.view.setGap(nil)
+            _ = WindowControl.hang(dragged) // Asks for Accessibility.
+            return
+        }
+        WindowPicture.capture(dragged.id, timeout: 0.8) { [weak self] picture in
+            self?.finishHanging(dragged, picture: picture, on: controller, at: index, landing: landing)
+        }
+    }
+
+    private func finishHanging(_ dragged: DraggedWindow, picture: NSImage?, on controller: RopeController,
+                               at index: Int, landing: CGFloat) {
+        controller.view.setGap(nil)
         guard let window = WindowControl.hang(dragged) else { return }
         for other in controllers { other.model.removeCards(for: window.element) }
+        // The rope's screen may have gone while the picture was taken.
+        let rope = controllers.contains { $0 === controller } ? controller : controllerUnderPointer()
+        guard let rope else { return }
         let appURL = NSRunningApplication(processIdentifier: dragged.pid)?.bundleURL
             ?? URL(fileURLWithPath: "/Applications", isDirectory: true)
-        let item = controller.model.hang(window, appURL: appURL, at: index)
-        windowLog.notice("hung card '\(window.title, privacy: .public)' on rope \(controller.id, privacy: .public); rope now has \(controller.model.items.count, privacy: .public) items")
-        controller.view.setPlace(item.id, landing)
-        controller.peek(for: 1.5)
+        let item = rope.model.hang(window, appURL: appURL, at: index)
+        if let picture { Picture.setContent(picture, for: item.id) }
+        windowLog.notice("hung card '\(window.title, privacy: .public)' on rope \(rope.id, privacy: .public), with a picture \(picture != nil, privacy: .public); rope now has \(rope.model.items.count, privacy: .public) items")
+        rope.view.setPlace(item.id, landing)
+        rope.peek(for: 1.5)
+        if picture == nil { WindowPicture.askOnce() }
     }
 
     /// Moves an item dropped on a rope: within that rope, or from another one.
@@ -230,7 +255,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if source === destination {
             destination.model.move(item.id, to: index)
         } else {
-            source.model.remove(item.id)
+            source.model.remove(item.id, keepingPicture: true)
             destination.model.insert(item, at: index)
         }
         destination.setPlace(item.id, landing)
@@ -238,21 +263,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: Opening and putting back
 
-    /// Opens a file or app, or puts a window back, and tucks the rope.
+    /// Opens a file or app, or brings a window back to the screen, and tucks the rope.
+    /// The item stays on the rope.
     func open(_ item: RopeItem, from controller: RopeController?) {
-        if item.kind == .window {
-            showWindow(item, at: nil)
+        if let window = item.window {
+            if WindowControl.show(window, at: nil) == .nothing {
+                // The window closed, or its app quit, since the rope last looked.
+                NSSound.beep()
+                for rope in controllers { rope.model.removeCards(for: window.element) }
+            }
         } else {
             openItem(item)
         }
         controller?.tuck()
     }
 
-    /// Puts a window back, under an AppKit screen point if given, and removes its card.
-    func showWindow(_ item: RopeItem, at screenPoint: NSPoint?) {
+    /// Puts a window back on the screen and takes its card off every rope: under an
+    /// AppKit screen point if given, as when the card is dragged off the rope.
+    func putBack(_ item: RopeItem, at screenPoint: NSPoint?, raise: Bool, reason: String) {
         guard let window = item.window else { return }
-        WindowControl.show(window, at: screenPoint.map { ScreenSpace.topLeft($0) })
+        windowLog.notice("putBack '\(window.title, privacy: .public)': \(reason, privacy: .public)")
+        WindowControl.show(window, at: screenPoint.map { ScreenSpace.topLeft($0) }, raise: raise)
         for controller in controllers { controller.model.removeCards(for: window.element) }
+    }
+
+    /// Takes an item off the rope, from its menu. A hidden window goes back where it
+    /// was, without coming to the front; a file or app is not touched.
+    func takeOff(_ item: RopeItem, from model: RopeModel) {
+        if item.kind == .window {
+            putBack(item, at: nil, raise: false, reason: "taken off the rope from its menu")
+        } else {
+            model.remove(item.id)
+        }
+    }
+
+    // MARK: The small window
+
+    /// Called when a rope's small window opens or changes to another item. For an app
+    /// that is open, it shows a picture of the app's front window, if Cuerda may take one.
+    func previewOpened(for item: RopeItem, in preview: PreviewPanel) {
+        guard item.kind == .app, WindowPicture.isAllowed,
+              let app = PreviewText.runningApp(item.url),
+              let front = PreviewText.openWindows(of: app.processIdentifier).first else { return }
+        WindowPicture.capture(front, timeout: 2) { [weak preview] picture in
+            // The small window may have closed or moved on to another item.
+            guard let preview, let picture, preview.isVisible, preview.content.item?.id == item.id else { return }
+            preview.content.appWindow = picture
+        }
     }
 
     // MARK: Screenshots
@@ -320,6 +377,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if !WindowControl.isAllowed(ask: false) {
             menu.addItem(ClosureItem("Allow Hanging Windows...") {
                 WindowControl.askOrOpenSettings()
+            })
+        }
+
+        if !WindowPicture.isAllowed {
+            menu.addItem(ClosureItem("Allow Window Pictures...") {
+                WindowPicture.askOrOpenSettings()
             })
         }
 

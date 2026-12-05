@@ -1,5 +1,6 @@
 import AppKit
 import ImageIO
+import QuickLookThumbnailing
 import UniformTypeIdentifiers
 
 /// What kind of thing hangs on the rope. It decides the weight and how it's drawn.
@@ -30,21 +31,60 @@ struct RopeItem {
     var window: HungWindow?
 }
 
-/// The pictures items are drawn with, cached per item.
+/// The pictures items are drawn with, cached per item: an icon, and a small picture
+/// of what is in the item. They are kept in memory only; Cuerda saves no pictures.
 @MainActor
 enum Picture {
-    private static var cache: [UUID: NSImage] = [:]
+    private static var icons: [UUID: NSImage] = [:]
+    private static var contents: [UUID: NSImage] = [:]
+    /// Items whose content picture has been made, is being made, or can't be made.
+    private static var asked: Set<UUID> = []
 
-    /// A thumbnail for images, the Finder icon for everything else.
-    static func of(_ item: RopeItem) -> NSImage {
-        if let image = cache[item.id] { return image }
-        let image = (item.kind == .image ? thumbnail(item.url) : nil) ?? icon(item.url)
-        cache[item.id] = image
+    /// Posted when a content picture arrives later, such as a file's Quick Look
+    /// picture or a window's. The object is the item's `UUID`.
+    static let didChange = Notification.Name("app.cuerda.Cuerda.pictureDidChange")
+
+    /// The biggest a picture is shown, in the small window, in points.
+    static let largest = CGSize(width: 272, height: 180)
+
+    /// The Finder icon of the item's file or app. For a window, its app's icon.
+    static func icon(of item: RopeItem) -> NSImage {
+        if let image = icons[item.id] { return image }
+        let image = icon(item.url)
+        icons[item.id] = image
         return image
     }
 
+    /// A small picture of what is in the item, or nil while there is none: an image's
+    /// thumbnail, a file's first page from Quick Look, or a window as it was when it
+    /// was hung. An app has none, and neither has a file Quick Look can't draw.
+    static func content(of item: RopeItem) -> NSImage? {
+        if let image = contents[item.id] { return image }
+        guard !asked.contains(item.id) else { return nil }
+        asked.insert(item.id)
+        switch item.kind {
+        case .image:
+            requestThumbnail(id: item.id, url: item.url)
+            return nil
+        case .file:
+            requestQuickLook(id: item.id, url: item.url)
+            return nil
+        case .app, .window:
+            return nil
+        }
+    }
+
+    /// Sets an item's content picture, such as a window's, taken as it was hung.
+    static func setContent(_ image: NSImage, for id: UUID) {
+        contents[id] = image
+        asked.insert(id)
+        NotificationCenter.default.post(name: didChange, object: id)
+    }
+
     static func forget(_ id: UUID) {
-        cache[id] = nil
+        icons[id] = nil
+        contents[id] = nil
+        asked.remove(id)
     }
 
     static func icon(_ url: URL) -> NSImage {
@@ -53,17 +93,54 @@ enum Picture {
         return icon
     }
 
-    /// An ImageIO thumbnail at most 320 pixels across, made from the image itself
-    /// (not an embedded preview) and turned the right way up.
-    private static func thumbnail(_ url: URL) -> NSImage? {
+    /// Reads images one at a time, off the main thread, so a big image, or macOS's
+    /// prompt for folder access, never stops the rope.
+    private static let imageQueue = DispatchQueue(label: "app.cuerda.Cuerda.pictures", qos: .userInitiated)
+
+    /// Makes an image's thumbnail off the main thread, and sets it when it's ready.
+    private static func requestThumbnail(id: UUID, url: URL) {
+        imageQueue.async {
+            let cg = thumbnail(url)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    // The item may have come off the rope while the picture was made.
+                    guard let cg, asked.contains(id), contents[id] == nil else { return }
+                    setContent(NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height)), for: id)
+                }
+            }
+        }
+    }
+
+    /// An ImageIO thumbnail at most 640 pixels across, big enough for the small
+    /// window, made from the image itself (not an embedded preview) and turned the
+    /// right way up.
+    nonisolated static func thumbnail(_ url: URL) -> CGImage? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceThumbnailMaxPixelSize: 320,
+            kCGImageSourceThumbnailMaxPixelSize: 640,
             kCGImageSourceCreateThumbnailWithTransform: true,
         ]
-        guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
-        return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    }
+
+    /// Asks Quick Look for a picture of the file's content, never its icon. Folders,
+    /// archives and other files Quick Look can't draw keep their icon.
+    private static func requestQuickLook(id: UUID, url: URL) {
+        let scale = NSScreen.screens.map(\.backingScaleFactor).max() ?? 2
+        let request = QLThumbnailGenerator.Request(fileAt: url, size: largest, scale: scale,
+                                                   representationTypes: .thumbnail)
+        QLThumbnailGenerator.shared.generateBestRepresentation(for: request) { representation, _ in
+            let cg = representation?.cgImage
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    // The item may have come off the rope while the picture was made.
+                    guard let cg, asked.contains(id), contents[id] == nil else { return }
+                    let size = NSSize(width: CGFloat(cg.width) / scale, height: CGFloat(cg.height) / scale)
+                    setContent(NSImage(cgImage: cg, size: size), for: id)
+                }
+            }
+        }
     }
 }
 

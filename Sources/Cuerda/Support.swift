@@ -87,4 +87,10 @@ enum Settings {
         get { defaults.bool(forKey: "askedForAccessibility") }
         set { defaults.set(newValue, forKey: "askedForAccessibility") }
     }
+
+    /// Whether macOS's Screen Recording prompt has been shown once already.
+    static var askedForScreenRecording: Bool {
+        get { defaults.bool(forKey: "askedForScreenRecording") }
+        set { defaults.set(newValue, forKey: "askedForScreenRecording") }
+    }
 }
