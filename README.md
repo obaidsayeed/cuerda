@@ -83,6 +83,8 @@ named "Cuerda" in your keychain, and each build is then signed with it.
   screen. With Stage Manager on, a window that Stage Manager keeps at the side
   of the screen stays there.
 - **Close a window:** its item comes off the rope by itself.
+- **Quit Cuerda:** hidden windows go back on the screen. When Cuerda opens
+  again, their cards come back on the rope if the windows are still open.
 
 ![Take Off the Rope from the right-click menu, then a file dragged off the rope onto a window](docs/demo-take-off.gif)
 
@@ -109,8 +111,10 @@ named "Cuerda" in your keychain, and each build is then signed with it.
 
 - Cuerda makes no network calls.
 - It keeps the pictures of files and windows in memory only.
-- It saves the files and apps on each rope in its preferences, so they come
-  back when Cuerda opens again. It never saves windows or pictures.
+- It saves what hangs on each rope in its preferences, so it comes back when
+  Cuerda opens again: files, apps, and for each window its number and title.
+  It never saves pictures. After a restart, a window's card shows its app's
+  icon and its title until Cuerda can take a new picture.
 - It writes short notes about what it does to the macOS log. It hides window
   titles and file names there.
 
