@@ -244,7 +244,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             ?? URL(fileURLWithPath: "/Applications", isDirectory: true)
         let item = rope.model.hang(window, appURL: appURL, at: index)
         if let picture { Picture.setContent(picture, for: item.id) }
-        windowLog.notice("hung card '\(window.title, privacy: .public)' on rope \(rope.id, privacy: .public), with a picture \(picture != nil, privacy: .public); rope now has \(rope.model.items.count, privacy: .public) items")
+        windowLog.notice("hung card '\(window.title, privacy: .private(mask: .hash))' on rope \(rope.id, privacy: .public), with a picture \(picture != nil, privacy: .public); rope now has \(rope.model.items.count, privacy: .public) items")
         rope.view.setPlace(item.id, landing)
         rope.peek(for: 1.5)
         if picture == nil { WindowPicture.askOnce() }
@@ -282,7 +282,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// AppKit screen point if given, as when the card is dragged off the rope.
     func putBack(_ item: RopeItem, at screenPoint: NSPoint?, raise: Bool, reason: String) {
         guard let window = item.window else { return }
-        windowLog.notice("putBack '\(window.title, privacy: .public)': \(reason, privacy: .public)")
+        windowLog.notice("putBack '\(window.title, privacy: .private(mask: .hash))': \(reason, privacy: .public)")
         WindowControl.show(window, at: screenPoint.map { ScreenSpace.topLeft($0) }, raise: raise)
         for controller in controllers { controller.model.removeCards(for: window.element) }
     }

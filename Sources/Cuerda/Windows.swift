@@ -218,7 +218,7 @@ enum WindowControl {
     static func state(of window: HungWindow) -> WindowState {
         let running = NSRunningApplication(processIdentifier: window.pid).map { !$0.isTerminated } ?? false
         guard running else {
-            windowLog.notice("state '\(window.title, privacy: .public)': its app has quit")
+            windowLog.notice("state '\(window.title, privacy: .private(mask: .hash))': its app has quit")
             return .gone
         }
         var value: CFTypeRef?
@@ -235,7 +235,7 @@ enum WindowControl {
         let bounds = windowBounds(window.windowID)
         let state = WindowState.decide(appRunning: true, minimized: minimized, bounds: bounds,
                                        saved: window.frame, stageManager: stageManagerIsOn)
-        windowLog.notice("state '\(window.title, privacy: .public)': error \(error.rawValue, privacy: .public), value \(String(describing: value), privacy: .public), bounds \(bounds.map { "\(Int($0.width))x\(Int($0.height))" } ?? "none", privacy: .public), saved \(Int(window.frame.width), privacy: .public)x\(Int(window.frame.height), privacy: .public), \(String(describing: state), privacy: .public)")
+        windowLog.notice("state '\(window.title, privacy: .private(mask: .hash))': error \(error.rawValue, privacy: .public), value \(String(describing: value), privacy: .public), bounds \(bounds.map { "\(Int($0.width))x\(Int($0.height))" } ?? "none", privacy: .public), saved \(Int(window.frame.width), privacy: .public)x\(Int(window.frame.height), privacy: .public), \(String(describing: state), privacy: .public)")
         return state
     }
 
@@ -246,7 +246,7 @@ enum WindowControl {
     @discardableResult
     static func show(_ window: HungWindow, at point: CGPoint?, raise: Bool = true) -> ShowPlan {
         let plan = ShowPlan.decide(state(of: window), hasDropPoint: point != nil)
-        windowLog.notice("show '\(window.title, privacy: .public)': \(String(describing: plan), privacy: .public)")
+        windowLog.notice("show '\(window.title, privacy: .private(mask: .hash))': \(String(describing: plan), privacy: .public)")
         switch plan {
         case .nothing:
             return plan

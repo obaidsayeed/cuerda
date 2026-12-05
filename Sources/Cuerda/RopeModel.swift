@@ -81,7 +81,7 @@ final class RopeModel {
     /// a minimized window can't be pictured again.
     func remove(_ id: UUID, keepingPicture: Bool = false) {
         guard let i = items.firstIndex(where: { $0.id == id }) else { return }
-        windowLog.notice("remove: \(self.items[i].kind.rawValue, privacy: .public) '\(self.items[i].window?.title ?? self.items[i].url.lastPathComponent, privacy: .public)'\(keepingPicture ? " (moving to another rope)" : "", privacy: .public)")
+        windowLog.notice("remove: \(self.items[i].kind.rawValue, privacy: .public) '\(self.items[i].window?.title ?? self.items[i].url.lastPathComponent, privacy: .private(mask: .hash))'\(keepingPicture ? " (moving to another rope)" : "", privacy: .public)")
         items.remove(at: i)
         if !keepingPicture { Picture.forget(id) }
         changed()
@@ -92,7 +92,7 @@ final class RopeModel {
         let before = items.count
         items.removeAll { item in
             guard let w = item.window, CFEqual(w.element, element) else { return false }
-            windowLog.notice("removeCards: removing '\(w.title, privacy: .public)'")
+            windowLog.notice("removeCards: removing '\(w.title, privacy: .private(mask: .hash))'")
             Picture.forget(item.id)
             return true
         }
@@ -116,7 +116,7 @@ final class RopeModel {
                 }
                 switch WindowControl.state(of: w) {
                 case .gone:
-                    windowLog.notice("prune: removing card '\(w.title, privacy: .public)': the window closed or its app quit")
+                    windowLog.notice("prune: removing card '\(w.title, privacy: .private(mask: .hash))': the window closed or its app quit")
                     Picture.forget(item.id)
                     didChange = true
                 case .onScreen(let frame):
