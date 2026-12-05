@@ -15,8 +15,30 @@ changes it. Dragging something off offers an alias or a copy, never a move.
 
 ## Install
 
-Cuerda needs macOS 14 or later and Apple's build tools (Xcode or the Command
-Line Tools). There is no ready-made download. You build the app on your Mac:
+Cuerda needs macOS 14 or later.
+
+### Download
+
+1. Download `Cuerda-<version>.zip` from the
+   [latest release](https://github.com/obaidsayeed/cuerda/releases/latest).
+2. Open the zip, and move `Cuerda.app` to your Applications folder.
+3. Open Cuerda. Apple has not checked (notarized) this app, so macOS stops it
+   the first time. Go to **System Settings > Privacy & Security**, and click
+   **Open Anyway** for Cuerda.
+
+If you use Terminal, you can do step 3 with this command instead:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/Cuerda.app
+```
+
+The download runs on Apple silicon and Intel Macs. Each release is signed
+with the same certificate, so macOS keeps Cuerda's permissions when you
+update it.
+
+### Build it yourself
+
+You need Apple's build tools (Xcode or the Command Line Tools).
 
 ```bash
 git clone https://github.com/obaidsayeed/cuerda.git
@@ -26,6 +48,11 @@ bash install.sh
 
 This builds the app, puts it in `~/Applications`, and opens it. To only build
 it, run `bash scripts/build-app.sh`. The app goes to `build/Cuerda.app`.
+
+Your own build is signed for your Mac only, so macOS asks for the permissions
+again after each rebuild. To stop this, run
+`bash scripts/make-signing-certificate.sh` once. It makes a free certificate
+named "Cuerda" in your keychain, and each build is then signed with it.
 
 ## Using it
 
@@ -89,9 +116,10 @@ it, run `bash scripts/build-app.sh`. The app goes to `build/Cuerda.app`.
 
 ## Limits
 
-- There is no signed download. Without a developer certificate, the build is
-  signed for this Mac only. macOS then asks for Accessibility and Screen
-  Recording again after each rebuild.
+- Apple has not checked (notarized) the download, because that needs a paid
+  Apple Developer account. macOS asks you to allow Cuerda the first time you
+  open it, and possibly again after an update.
+- The Intel version is built and signed, but it is not tested on an Intel Mac.
 - With Stage Manager on, macOS can keep a hung window at the side of the screen
   instead of minimizing it. Cuerda then leaves the window there.
 - Cuerda uses one private macOS call, `_AXUIElementGetWindow`, to match a window
@@ -128,6 +156,9 @@ swift test
 
 The tests check the window states, when and where the small window opens, the
 pictures, and the rope's model.
+
+To make a release zip, run `bash scripts/make-release.sh`. It needs the
+"Cuerda" certificate and a clean working tree.
 
 The demo is `docs/index.html`. Open it in a browser to play it. The GIFs in
 `docs/` show parts of this page.

@@ -24,6 +24,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         WindowControl.configure()
+        // Shows whether this copy has its permissions, for example after an update.
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown"
+        windowLog.notice("launch: version \(version, privacy: .public), accessibility \(WindowControl.isAllowed(ask: false), privacy: .public), screen recording \(WindowPicture.isAllowed, privacy: .public)")
 
         dragWatcher = DragWatcher()
         dragWatcher.onBegan = { [weak self] drag in self?.dragBegan(drag) }

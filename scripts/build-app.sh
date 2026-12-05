@@ -1,13 +1,20 @@
 #!/bin/bash
 # Builds Cuerda.app into ./build with Apple's Swift tools (Xcode or the Command Line Tools).
+#   bash scripts/build-app.sh               for this Mac
+#   bash scripts/build-app.sh --universal   for Apple silicon and Intel Macs
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 APP="build/Cuerda.app"
 VERSION="2.1"
 
-swift build -c release --product Cuerda
-BIN="$(swift build -c release --product Cuerda --show-bin-path)/Cuerda"
+ARCH_FLAGS=""
+if [ "${1:-}" = "--universal" ]; then
+  ARCH_FLAGS="--arch arm64 --arch x86_64"
+fi
+
+swift build -c release --product Cuerda $ARCH_FLAGS
+BIN="$(swift build -c release --product Cuerda $ARCH_FLAGS --show-bin-path)/Cuerda"
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
@@ -50,17 +57,33 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-# Signed with your Apple Development certificate when you have one: macOS
-# then keeps Cuerda's permissions, like Accessibility, across rebuilds.
-# Otherwise it's signed for this Mac only ("ad hoc"), and macOS asks again
-# after each rebuild.
-IDENTITY="$( (security find-identity -v -p codesigning 2>/dev/null || true) \
-  | awk '/Apple Development/ && !found { found = $2 } END { print found }')"
-if [ -n "$IDENTITY" ] && codesign --force --sign "$IDENTITY" "$APP"; then
-  echo "SIGNED_WITH=developer"
+# Signing. macOS keeps Cuerda's permissions, like Accessibility, across rebuilds
+# and updates only when each build is signed with the same certificate. Cuerda
+# is signed with the first of these:
+#   1. CUERDA_SIGN_IDENTITY, when it's set ("-" means ad hoc). If signing with
+#      it fails, the build fails.
+#   2. A certificate named "Cuerda" in your keychain. Make one with
+#      scripts/make-signing-certificate.sh.
+#   3. Your Apple Development certificate.
+# Otherwise it's signed for this Mac only ("ad hoc"), and macOS asks for the
+# permissions again after each rebuild.
+if [ -n "${CUERDA_SIGN_IDENTITY:-}" ]; then
+  codesign --force --sign "$CUERDA_SIGN_IDENTITY" "$APP"
+  if [ "$CUERDA_SIGN_IDENTITY" = "-" ]; then echo "SIGNED_WITH=adhoc"; else echo "SIGNED_WITH=$CUERDA_SIGN_IDENTITY"; fi
 else
-  codesign --force --sign - "$APP" >/dev/null
-  echo "SIGNED_WITH=adhoc"
+  # Without -v: Apple doesn't count a self-signed certificate as valid, but it signs.
+  CUERDA_CERT="$( (security find-identity -p codesigning 2>/dev/null || true) \
+    | awk '$3 == "\"Cuerda\"" && !found { found = $2 } END { print found }')"
+  DEVELOPMENT_CERT="$( (security find-identity -v -p codesigning 2>/dev/null || true) \
+    | awk '/Apple Development/ && !found { found = $2 } END { print found }')"
+  if [ -n "$CUERDA_CERT" ] && codesign --force --sign "$CUERDA_CERT" "$APP"; then
+    echo "SIGNED_WITH=Cuerda"
+  elif [ -n "$DEVELOPMENT_CERT" ] && codesign --force --sign "$DEVELOPMENT_CERT" "$APP"; then
+    echo "SIGNED_WITH=developer"
+  else
+    codesign --force --sign - "$APP" >/dev/null
+    echo "SIGNED_WITH=adhoc"
+  fi
 fi
 
 echo "Built $APP"
