@@ -1,0 +1,1206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cuerda demo: rest on an item to see it, click to bring it to the screen</title>
+<script>
+  // Show any script error inside the page, so a broken demo is never silent.
+  window.addEventListener('error', function (e) {
+    var box = document.getElementById('err');
+    if (!box) return;
+    box.hidden = false;
+    box.textContent = 'Demo error: ' + e.message + ' (line ' + e.lineno + ')';
+  });
+</script>
+<style>
+  :root {
+    --ink: #1d1d1f;
+    --muted: #66666b;
+    --accent: #0a7aff;
+    --page: #f3f2ee;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--page); color: var(--ink); }
+  body {
+    font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica, Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  main { max-width: 1000px; margin: 0 auto; padding: 28px 20px 48px; }
+  h1 { font-size: 21px; line-height: 1.25; font-weight: 650; letter-spacing: -0.01em; margin: 0 0 6px; }
+  .lede { margin: 0 0 18px; color: var(--muted); max-width: 72ch; }
+
+  /* The screen */
+  .frame {
+    position: relative; width: 100%; aspect-ratio: 960 / 600; border-radius: 12px; overflow: hidden;
+    background: #b8ccd5; box-shadow: 0 0 0 1px rgba(0,0,0,.1), 0 26px 50px -26px rgba(0,0,0,.5);
+  }
+  #stage {
+    position: absolute; left: 0; top: 0; width: 960px; height: 600px; transform-origin: 0 0; overflow: hidden;
+    font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica, Arial, sans-serif;
+  }
+  .wallpaper {
+    position: absolute; inset: 0;
+    background:
+      radial-gradient(80% 55% at 80% 0%, rgba(255,255,255,.5), rgba(255,255,255,0) 60%),
+      linear-gradient(180deg, #a5c6d8 0%, #c8dae0 46%, #e5dbca 100%);
+  }
+  .wallpaper svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .menubar {
+    position: absolute; left: 0; top: 0; width: 960px; height: 24px; z-index: 1;
+    display: flex; align-items: center; gap: 18px; padding: 0 14px;
+    background: rgba(248,248,248,.72); -webkit-backdrop-filter: blur(18px) saturate(1.3); backdrop-filter: blur(18px) saturate(1.3);
+    font-size: 13px; color: #1d1d1f; box-shadow: 0 .5px 0 rgba(0,0,0,.14);
+  }
+  .menubar .spacer { flex: 1; }
+  .menubar svg { width: 18px; height: 18px; display: block; }
+
+  /* An ordinary window: the one hanging on the rope as a card */
+  .win {
+    position: absolute; left: 140px; top: 214px; width: 500px; height: 330px; z-index: 2; display: none;
+    border-radius: 11px; background: #fff; overflow: hidden; transform-origin: 0 0;
+    box-shadow: 0 0 0 .5px rgba(0,0,0,.28), 0 24px 50px -14px rgba(0,0,0,.45);
+  }
+  .win-bar {
+    position: relative; height: 30px; background: linear-gradient(#f4f4f4, #e7e7e7); border-bottom: 1px solid #d6d6d6;
+  }
+  .tl { position: absolute; top: 9px; width: 12px; height: 12px; border-radius: 50%; }
+  .tl.r { left: 12px; background: #ff5f57; }
+  .tl.y { left: 32px; background: #febc2e; }
+  .tl.g { left: 52px; background: #28c840; }
+  .win-title { text-align: center; line-height: 30px; font-size: 13px; font-weight: 600; color: #4a4a4a; }
+  .win-body { padding: 22px 30px; font-size: 15px; color: #1d1d1f; }
+  .win-body h2 { margin: 0 0 8px; font-size: 21px; font-weight: 650; letter-spacing: -0.01em; }
+  .win-body ul { margin: 0; padding-left: 20px; line-height: 1.85; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 8px; margin-top: 14px; padding: 6px 12px 6px 7px;
+    border-radius: 8px; background: #f3f3f6; border: 1px solid #e0e0e6; font-size: 13.5px; opacity: 0;
+  }
+  .chip-pdf {
+    display: inline-grid; place-items: center; width: 26px; height: 18px; border-radius: 3px;
+    background: #e5483f; color: #fff; font-size: 9px; font-weight: 700; letter-spacing: .02em;
+  }
+
+  #rope { position: absolute; left: 0; top: 0; width: 960px; height: 600px; z-index: 3; }
+
+  /* The proposed small window */
+  .preview {
+    position: absolute; width: 300px; z-index: 4; display: none; border-radius: 12px; transform-origin: var(--nx, 150px) 0;
+    background: rgba(250,250,252,.95); -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px);
+    box-shadow: 0 0 0 .5px rgba(0,0,0,.22), 0 16px 36px -10px rgba(0,0,0,.42);
+  }
+  .preview::before {
+    content: ""; position: absolute; top: -7px; left: calc(var(--nx, 150px) - 8px);
+    border-left: 8px solid transparent; border-right: 8px solid transparent; border-bottom: 7px solid rgba(250,250,252,.95);
+  }
+  .preview.pressed .pv-content { filter: brightness(.94); }
+  .pv-content {
+    position: relative; height: 180px; margin: 8px 8px 0; border-radius: 7px; overflow: hidden;
+    background: #dfe0e5; display: grid; place-items: center;
+  }
+  .pv-bar { display: grid; grid-template-columns: 1fr auto; column-gap: 10px; padding: 7px 12px 9px; }
+  .pv-name { font-size: 12.5px; font-weight: 600; color: #1d1d1f; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pv-detail { grid-column: 1; font-size: 11.5px; color: #6e6e73; }
+  .pv-hint { grid-column: 2; grid-row: 1 / span 2; align-self: center; font-size: 11.5px; font-weight: 600; color: var(--accent); }
+  .pv-win { position: relative; width: 272px; height: 180px; }
+
+  /* Small-window contents */
+  .pdf { position: relative; width: 150px; height: 170px; }
+  .pdf-page {
+    position: absolute; left: 0; top: 0; width: 132px; height: 166px; background: #fff; border-radius: 2px; padding: 12px 11px;
+    box-shadow: 0 0 0 .5px rgba(0,0,0,.14), 0 4px 10px -4px rgba(0,0,0,.3); font-size: 8px; color: #333;
+  }
+  .pdf-page2 { left: 12px; top: 6px; z-index: -1; }
+  .pdf-top { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 1px solid #eee; padding-bottom: 6px; }
+  .pdf-top b { font-size: 11px; }
+  .pdf-ref { color: #888; font-size: 6.5px; }
+  .pdf-route { display: flex; justify-content: space-between; align-items: center; margin: 12px 0 6px; }
+  .pdf-route b { display: block; font-size: 17px; letter-spacing: .02em; color: #1d1d1f; }
+  .pdf-route small { display: block; font-size: 6.5px; color: #888; }
+  .pdf-arrow { font-size: 12px; color: #e5483f; }
+  .pdf-meta { font-size: 7px; color: #555; margin-bottom: 12px; }
+  .pdf-code { height: 22px; background: repeating-linear-gradient(90deg, #222 0 2px, #fff 2px 3px, #222 3px 4px, #fff 4px 7px, #222 7px 8px, #fff 8px 9px); }
+  .mini {
+    width: 268px; height: 170px; border-radius: 8px; background: #fff; overflow: hidden;
+    box-shadow: 0 0 0 .5px rgba(0,0,0,.22), 0 6px 14px -6px rgba(0,0,0,.35);
+  }
+  .mini-bar { position: relative; height: 22px; background: #ececec; border-bottom: 1px solid #ddd; font-size: 10px; line-height: 22px; text-align: center; color: #555; }
+  .mini .tl { top: 6.5px; width: 9px; height: 9px; }
+  .mini .tl.r { left: 8px; } .mini .tl.y { left: 22px; } .mini .tl.g { left: 36px; }
+  .mini svg { display: block; width: 268px; height: 148px; }
+
+  /* Right-click menu, as in Cuerda */
+  .ctx {
+    position: absolute; width: 190px; padding: 5px; z-index: 6; display: none; border-radius: 8px; font-size: 13px;
+    background: rgba(246,246,246,.92); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px);
+    box-shadow: 0 0 0 .5px rgba(0,0,0,.25), 0 10px 26px -6px rgba(0,0,0,.38);
+  }
+  .ctx-row { height: 22px; line-height: 22px; padding: 0 10px; border-radius: 4px; color: #1d1d1f; }
+  .ctx-row.hi { background: var(--accent); color: #fff; }
+  .ctx-sep { height: 1px; background: rgba(0,0,0,.12); margin: 5px 10px; }
+
+  #dragimg { position: absolute; width: 64px; height: 80px; z-index: 7; display: none; opacity: .85; }
+  .ripple {
+    position: absolute; width: 34px; height: 34px; margin: -17px 0 0 -17px; border-radius: 50%;
+    border: 2.5px solid var(--accent); opacity: 0; z-index: 8;
+  }
+  .cursor { position: absolute; left: 0; top: 0; z-index: 9; filter: drop-shadow(0 1px 1.5px rgba(0,0,0,.35)); transform-origin: 2px 2px; }
+  .err {
+    position: absolute; left: 12px; right: 12px; top: 34px; z-index: 20; padding: 10px 14px; border-radius: 8px;
+    background: #b3261e; color: #fff; font: 600 14px/1.4 -apple-system, BlinkMacSystemFont, sans-serif;
+  }
+
+  /* Controls and steps */
+  .controls { display: flex; align-items: center; gap: 10px; margin: 16px 0 10px; }
+  .controls button {
+    font: inherit; font-size: 14px; padding: 6px 14px; border-radius: 8px; border: 1px solid rgba(0,0,0,.14);
+    background: #fff; color: var(--ink); cursor: pointer;
+  }
+  .controls button:hover { background: #fafafa; }
+  .controls button:focus-visible, .steps button:focus-visible { outline: 3px solid rgba(10,122,255,.45); outline-offset: 2px; }
+  .clock { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 14px; margin-left: 4px; }
+  .rm-note { margin: -4px 0 12px; font-size: 13.5px; color: #8a4b00; }
+  .steps { list-style: none; counter-reset: step; margin: 0; padding: 0; display: grid; gap: 4px; }
+  .steps li { counter-increment: step; }
+  .steps button {
+    all: unset; box-sizing: border-box; display: grid; grid-template-columns: 26px 1fr; column-gap: 12px; align-items: start;
+    width: 100%; padding: 9px 12px; border-radius: 10px; cursor: pointer; color: var(--muted);
+  }
+  .steps button::before {
+    content: counter(step); width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center;
+    font-size: 13px; font-weight: 600; background: rgba(0,0,0,.07); color: var(--ink);
+  }
+  .steps button[aria-current="step"] { background: #fff; color: var(--ink); box-shadow: 0 0 0 1px rgba(0,0,0,.08), 0 6px 16px -10px rgba(0,0,0,.4); }
+  .steps button[aria-current="step"]::before { background: var(--accent); color: #fff; }
+  .steps b { color: var(--ink); font-weight: 600; }
+  .notes { margin: 16px 0 0; padding-left: 18px; color: var(--muted); font-size: 13.5px; }
+  .notes li + li { margin-top: 2px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Cuerda: rest on an item to see it, click to bring it to the screen</h1>
+  <p class="lede">An animated mock-up of <a href="https://github.com/obaidsayeed/cuerda">Cuerda</a>, a macOS menu-bar app. Each item on the rope shows a small picture of what is in it. It stays on the rope until you take it off.</p>
+
+  <div class="frame" id="frame" role="img"
+       aria-label="Animated mock-up of Cuerda. Each item on the rope shows a small picture of what is in it. The pointer rests on items on the rope and a small window of each one opens. A click brings a window to the screen, and its card stays on the rope. Items come off only with Take Off the Rope or a drag off the rope.">
+    <div id="stage">
+      <div class="wallpaper">
+        <svg viewBox="0 0 960 600" preserveAspectRatio="none" aria-hidden="true">
+          <path d="M0 438 C 170 388, 310 402, 460 444 S 770 474, 960 414 L 960 600 L 0 600 Z" fill="#97b3a8" opacity=".55"/>
+          <path d="M0 510 C 210 468, 390 478, 570 512 S 830 546, 960 506 L 960 600 L 0 600 Z" fill="#7b9a8f" opacity=".6"/>
+        </svg>
+      </div>
+
+      <div class="menubar" aria-hidden="true">
+        <span>File</span><span>Edit</span><span>View</span><span>Window</span><span>Help</span>
+        <span class="spacer"></span>
+        <svg viewBox="0 0 18 18"><path d="M1.5 4.5 C6 10 12 10 16.5 4.5" fill="none" stroke="#1d1d1f" stroke-width="1.6" stroke-linecap="round"/><rect x="4.4" y="8.2" width="3.8" height="5.6" rx="1" fill="#1d1d1f"/><rect x="9.8" y="8.4" width="3.8" height="5.6" rx="1" fill="#1d1d1f"/></svg>
+        <span>Sat 5 Dec 10:41</span>
+      </div>
+
+      <div class="win" id="notes" aria-hidden="true">
+        <div class="win-bar"><i class="tl r"></i><i class="tl y"></i><i class="tl g"></i><div class="win-title">Trip notes</div></div>
+        <div class="win-body">
+          <h2>Lisbon trip</h2>
+          <ul>
+            <li>Book the tram tour</li>
+            <li>Pack the camera</li>
+            <li>Print the flight tickets</li>
+          </ul>
+          <div class="chip" id="chip"><span class="chip-pdf">PDF</span>Flights.pdf</div>
+        </div>
+      </div>
+
+      <canvas id="rope" aria-hidden="true"></canvas>
+
+      <div class="preview" id="preview" aria-hidden="true">
+        <div class="pv-content" id="pvContent"></div>
+        <div class="pv-bar">
+          <div class="pv-name" id="pvName"></div>
+          <div class="pv-detail" id="pvDetail"></div>
+          <div class="pv-hint" id="pvHint"></div>
+        </div>
+      </div>
+
+      <div class="ctx" id="ctx" aria-hidden="true">
+        <div class="ctx-row">Open</div>
+        <div class="ctx-row">Show in Finder</div>
+        <div class="ctx-sep"></div>
+        <div class="ctx-row">Take Off the Rope</div>
+      </div>
+
+      <canvas id="dragimg" width="192" height="240" aria-hidden="true"></canvas>
+      <div class="ripple" id="ripple" aria-hidden="true"></div>
+      <svg class="cursor" id="cursor" width="22" height="28" viewBox="0 0 22 28" aria-hidden="true">
+        <path d="M2 2 L2 21 L6.6 16.8 L9.7 24 L13 22.6 L9.9 15.6 L16 15.6 Z" fill="#000" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/>
+      </svg>
+      <div class="err" id="err" hidden></div>
+    </div>
+  </div>
+
+  <div class="controls">
+    <button id="play" type="button">Pause</button>
+    <button id="replay" type="button">Replay</button>
+    <span class="clock" id="clock">0:00 / 0:22</span>
+  </div>
+  <p class="rm-note" id="rmNote" hidden>Your system asks for less motion, so the demo does not start by itself. Press Play to watch it.</p>
+
+  <ol class="steps" id="steps">
+    <li><button type="button" data-t="0"><span><b>The rope comes down.</b> Rest the pointer in the middle of the menu bar. Each item shows a small picture of what is in it.</span></button></li>
+    <li><button type="button" data-t="3.0"><span><b>Rest on an item.</b> A small window of that item opens below it.</span></button></li>
+    <li><button type="button" data-t="5.6"><span><b>Move along the rope.</b> The small window changes to the item under the pointer.</span></button></li>
+    <li><button type="button" data-t="8.5"><span><b>Click once.</b> The real thing comes to the screen, and the rope goes up. When the rope comes back, the item is still on it.</span></button></li>
+    <li><button type="button" data-t="14.6"><span><b>Take an item off only when you want to.</b> Right-click it and choose Take Off the Rope, or drag it off the rope. The file itself does not move.</span></button></li>
+  </ol>
+
+  <ul class="notes">
+    <li>A window shows a picture of itself, on the rope and in the small window. This needs the Screen Recording permission. Without it, a window shows its app icon and its title.</li>
+    <li>A file shows its first page if Quick Look can draw it. Other files, folders and apps show their icon.</li>
+    <li>The small window of an open app shows the app's front window. This also needs Screen Recording.</li>
+    <li>Cuerda takes the picture of a window when you hang it. The picture does not change after that.</li>
+    <li>The blue ring shows a click. It is not part of the app.</li>
+    <li>This is a mock-up in the browser, not a recording of the real app. The rope uses the same physics as Cuerda.</li>
+  </ul>
+</main>
+
+<template id="tpl-pdf">
+  <div class="pdf">
+    <div class="pdf-page">
+      <div class="pdf-top"><b>Flights</b><span class="pdf-ref">Booking K7Q2PD</span></div>
+      <div class="pdf-route">
+        <div><b>MAD</b><small>Madrid</small></div>
+        <span class="pdf-arrow">&#8594;</span>
+        <div><b>LIS</b><small>Lisbon</small></div>
+      </div>
+      <div class="pdf-meta">Fri 18 Dec &middot; 09:40 &middot; Seat 14A</div>
+      <div class="pdf-code"></div>
+    </div>
+    <div class="pdf-page pdf-page2"></div>
+  </div>
+</template>
+
+<template id="tpl-app">
+  <div class="mini">
+    <div class="mini-bar"><i class="tl r"></i><i class="tl y"></i><i class="tl g"></i>Untitled sketch</div>
+    <svg viewBox="0 0 268 148" aria-hidden="true">
+      <rect width="268" height="148" fill="#fffdf6"/>
+      <circle cx="200" cy="42" r="17" fill="none" stroke="#f08a3c" stroke-width="3"/>
+      <path d="M14 120 C 62 76, 100 76, 136 106 S 210 128, 252 90" fill="none" stroke="#2f3b52" stroke-width="3" stroke-linecap="round"/>
+      <path d="M44 56 q 8 -8 16 0 q 8 -8 16 0" fill="none" stroke="#2f3b52" stroke-width="2.4" stroke-linecap="round"/>
+      <path d="M96 40 q 6 -6 12 0 q 6 -6 12 0" fill="none" stroke="#2f3b52" stroke-width="2" stroke-linecap="round"/>
+    </svg>
+  </div>
+</template>
+
+<script>
+'use strict';
+
+// ---------- Geometry of the mock screen ----------
+const W = 960, H = 600, MENU = 24, STRIP = 290, LOOP = 22.5;
+const WIN = { x: 140, y: 214, w: 500, h: 330 };   // where the window goes on screen
+const PW = 300, PH = 232;                           // the small window
+const SANS = '-apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica, Arial, sans-serif';
+
+const $ = id => document.getElementById(id);
+const frameEl = $('frame'), stage = $('stage'), canvas = $('rope'), g = canvas.getContext('2d');
+const notes = $('notes'), chip = $('chip');
+const preview = $('preview'), pvContent = $('pvContent'), pvName = $('pvName'), pvDetail = $('pvDetail'), pvHint = $('pvHint');
+const ctxMenu = $('ctx'), ctxRows = Array.from(ctxMenu.querySelectorAll('.ctx-row'));
+const dragImg = $('dragimg'), cursorEl = $('cursor'), rippleEl = $('ripple');
+const playBtn = $('play'), replayBtn = $('replay'), clockEl = $('clock');
+const stepBtns = Array.from(document.querySelectorAll('#steps button'));
+const STEP_STARTS = stepBtns.map(b => parseFloat(b.dataset.t));
+
+let scaleK = 1; // canvas pixels per mock-screen point
+
+// ---------- Small helpers ----------
+const clamp = (v, a, b) => Math.min(Math.max(v, a), b);
+const lerp = (a, b, u) => a + (b - a) * u;
+const easeInOut = u => (u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2);
+const easeOut = u => 1 - Math.pow(1 - u, 3);
+const inRect = (p, r) => p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
+const lerpRect = (a, b, u) => ({ x: lerp(a.x, b.x, u), y: lerp(a.y, b.y, u), w: lerp(a.w, b.w, u), h: lerp(a.h, b.h, u), notch: lerp(a.notch, b.notch, u) });
+
+function roundRect(c, x, y, w, h, r) {
+  c.beginPath();
+  c.moveTo(x + r, y);
+  c.lineTo(x + w - r, y); c.arcTo(x + w, y, x + w, y + r, r);
+  c.lineTo(x + w, y + h - r); c.arcTo(x + w, y + h, x + w - r, y + h, r);
+  c.lineTo(x + r, y + h); c.arcTo(x, y + h, x, y + h - r, r);
+  c.lineTo(x, y + r); c.arcTo(x, y, x + r, y, r);
+  c.closePath();
+}
+
+// ---------- The rope: a port of Cuerda's RopePhysics (Verlet, 41 points) ----------
+const COUNT = 41, LAST = COUNT - 1;
+
+function makeRope() {
+  return {
+    lx: 0, ly: 0, rx: 0, ry: 0, link: 0,
+    px: new Float64Array(COUNT), py: new Float64Array(COUNT),
+    qx: new Float64Array(COUNT), qy: new Float64Array(COUNT),
+    w: new Float64Array(COUNT),
+  };
+}
+const R = makeRope(); // the rope on the screen
+
+function ropeReset(r, slack = 1.006) {
+  const span = Math.hypot(r.rx - r.lx, r.ry - r.ly);
+  r.link = span * slack / LAST;
+  for (let i = 0; i < COUNT; i++) {
+    const t = i / LAST;
+    r.px[i] = r.lx + (r.rx - r.lx) * t;
+    r.py[i] = r.ly + (r.ry - r.ly) * t + Math.sin(t * Math.PI) * span * 0.045;
+    r.qx[i] = r.px[i]; r.qy[i] = r.py[i];
+    r.w[i] = 0;
+  }
+}
+
+function pinEnds(r) {
+  r.px[0] = r.lx; r.py[0] = r.ly; r.qx[0] = r.lx; r.qy[0] = r.ly;
+  r.px[LAST] = r.rx; r.py[LAST] = r.ry; r.qx[LAST] = r.rx; r.qy[LAST] = r.ry;
+}
+
+function ropeStep(r, dt, gravity = 2400, damping = 0.986, iterations = 16) {
+  const dt2 = dt * dt;
+  for (let i = 1; i < LAST; i++) {
+    const x = r.px[i], y = r.py[i];
+    const vx = (x - r.qx[i]) * damping, vy = (y - r.qy[i]) * damping;
+    r.qx[i] = x; r.qy[i] = y;
+    r.px[i] = x + vx;
+    r.py[i] = y + vy + gravity * (1 + r.w[i]) * dt2;
+  }
+  pinEnds(r);
+  for (let n = 0; n < iterations; n++) {
+    for (let i = 0; i < LAST; i++) {
+      const ax = r.px[i], ay = r.py[i], bx = r.px[i + 1], by = r.py[i + 1];
+      const dx = bx - ax, dy = by - ay;
+      const d = Math.hypot(dx, dy);
+      if (d <= 0) continue;
+      const diff = (d - r.link) / d;
+      const aHeld = i === 0, bHeld = i + 1 === LAST;
+      if (aHeld && bHeld) continue;
+      if (aHeld) {
+        r.px[i + 1] = bx - dx * diff; r.py[i + 1] = by - dy * diff;
+      } else if (bHeld) {
+        r.px[i] = ax + dx * diff; r.py[i] = ay + dy * diff;
+      } else {
+        const h = diff * 0.5;
+        r.px[i] = ax + dx * h; r.py[i] = ay + dy * h;
+        r.px[i + 1] = bx - dx * h; r.py[i + 1] = by - dy * h;
+      }
+    }
+  }
+}
+
+function pointAt(index, r = R) {
+  const c = clamp(index, 0, LAST);
+  const i = Math.min(Math.floor(c), LAST - 1);
+  const f = c - i;
+  return { x: r.px[i] + (r.px[i + 1] - r.px[i]) * f, y: r.py[i] + (r.py[i + 1] - r.py[i]) * f };
+}
+
+function indexNearestX(x, r = R) {
+  let best = 0, bestDistance = Infinity;
+  for (let i = 0; i < COUNT; i++) {
+    const d = Math.abs(r.px[i] - x);
+    if (d < bestDistance) { bestDistance = d; best = i; }
+  }
+  return best;
+}
+
+// ---------- Pictures, drawn in code ----------
+function offscreen(w, h, draw, k = 3) {
+  const c = document.createElement('canvas');
+  c.width = Math.round(w * k); c.height = Math.round(h * k);
+  const x = c.getContext('2d');
+  x.scale(k, k);
+  draw(x, w, h);
+  return c;
+}
+
+// The first page of Flights.pdf, laid out as in the small window (132 x 166).
+function drawFlightsPage(c, w, h) {
+  c.fillStyle = '#fff'; c.fillRect(0, 0, w, h);
+  c.textBaseline = 'alphabetic';
+  c.fillStyle = '#1d1d1f'; c.font = '700 11px ' + SANS; c.textAlign = 'left';
+  c.fillText('Flights', 11, 23.5);
+  c.fillStyle = '#888'; c.font = '400 6.5px ' + SANS; c.textAlign = 'right';
+  c.fillText('Booking K7Q2PD', w - 11, 23);
+  c.fillStyle = '#eee'; c.fillRect(11, 34.5, w - 22, 1);
+  c.textAlign = 'left';
+  c.font = '700 17px ' + SANS;
+  const wMad = c.measureText('MAD').width, wLis = c.measureText('LIS').width;
+  c.font = '400 6.5px ' + SANS;
+  const wMadrid = c.measureText('Madrid').width, wLisbon = c.measureText('Lisbon').width;
+  const leftEnd = 11 + Math.max(wMad, wMadrid);
+  const rightStart = w - 11 - Math.max(wLis, wLisbon);
+  c.fillStyle = '#1d1d1f'; c.font = '700 17px ' + SANS;
+  c.fillText('MAD', 11, 65.5);
+  c.fillText('LIS', rightStart, 65.5);
+  c.fillStyle = '#888'; c.font = '400 6.5px ' + SANS;
+  c.fillText('Madrid', 11, 79.5);
+  c.fillText('Lisbon', rightStart, 79.5);
+  c.fillStyle = '#e5483f'; c.font = '400 12px ' + SANS; c.textAlign = 'center';
+  c.fillText('→', (leftEnd + rightStart) / 2, 68.5);
+  c.fillStyle = '#555'; c.font = '400 7px ' + SANS; c.textAlign = 'left';
+  c.fillText('Fri 18 Dec · 09:40 · Seat 14A', 11, 96);
+  c.fillStyle = '#222';
+  for (let x = 11; x < w - 11; x += 9) {
+    [[0, 2], [3, 1], [7, 1]].forEach(([o, bw]) => {
+      const bx = x + o;
+      if (bx < w - 11) c.fillRect(bx, 111.25, Math.min(bw, w - 11 - bx), 22);
+    });
+  }
+}
+
+// The Trip notes window as it was when it was hung (500 x 330), laid out like the window.
+function drawNotesWindow(c, w, h) {
+  c.fillStyle = '#fff'; c.fillRect(0, 0, w, h);
+  const bar = c.createLinearGradient(0, 0, 0, 30);
+  bar.addColorStop(0, '#f4f4f4'); bar.addColorStop(1, '#e7e7e7');
+  c.fillStyle = bar; c.fillRect(0, 0, w, 29);
+  c.fillStyle = '#d6d6d6'; c.fillRect(0, 29, w, 1);
+  [[12, '#ff5f57'], [32, '#febc2e'], [52, '#28c840']].forEach(([x, color]) => {
+    c.fillStyle = color; c.beginPath(); c.arc(x + 6, 15, 6, 0, Math.PI * 2); c.fill();
+  });
+  c.fillStyle = '#4a4a4a'; c.font = '600 13px ' + SANS; c.textAlign = 'center'; c.textBaseline = 'middle';
+  c.fillText('Trip notes', w / 2, 15);
+  c.textAlign = 'left'; c.textBaseline = 'alphabetic';
+  c.fillStyle = '#1d1d1f'; c.font = '600 21px ' + SANS;
+  c.fillText('Lisbon trip', 30, 75);
+  c.font = '400 15px ' + SANS;
+  ['Book the tram tour', 'Pack the camera', 'Print the flight tickets'].forEach((line, i) => {
+    const base = 111 + i * 27.75;
+    c.beginPath(); c.arc(39, base - 5, 2.5, 0, Math.PI * 2); c.fill();
+    c.fillText(line, 50, base);
+  });
+}
+
+function drawBeach(c, w, h) {
+  const sky = c.createLinearGradient(0, 0, 0, h * 0.55);
+  sky.addColorStop(0, '#7fbde6'); sky.addColorStop(1, '#d4ecf7');
+  c.fillStyle = sky; c.fillRect(0, 0, w, h);
+  c.fillStyle = '#ffd36e'; c.beginPath(); c.arc(w * 0.76, h * 0.27, h * 0.11, 0, Math.PI * 2); c.fill();
+  const sea = c.createLinearGradient(0, h * 0.5, 0, h * 0.75);
+  sea.addColorStop(0, '#2f7fb0'); sea.addColorStop(1, '#5fb2d4');
+  c.fillStyle = sea; c.fillRect(0, h * 0.5, w, h * 0.27);
+  c.strokeStyle = 'rgba(255,255,255,.55)'; c.lineWidth = Math.max(1, h * 0.02);
+  c.beginPath(); c.moveTo(0, h * 0.68);
+  for (let x = 0; x < w; x += w / 8) c.quadraticCurveTo(x + w / 16, h * 0.65, x + w / 8, h * 0.68);
+  c.stroke();
+  c.fillStyle = '#ead3a2';
+  c.beginPath(); c.moveTo(0, h * 0.74); c.quadraticCurveTo(w * 0.5, h * 0.7, w, h * 0.76); c.lineTo(w, h); c.lineTo(0, h); c.closePath(); c.fill();
+  c.strokeStyle = '#6b5a45'; c.lineWidth = Math.max(1, h * 0.02);
+  c.beginPath(); c.moveTo(w * 0.27, h * 0.93); c.lineTo(w * 0.3, h * 0.64); c.stroke();
+  c.fillStyle = '#e8604c';
+  c.beginPath(); c.moveTo(w * 0.17, h * 0.69); c.quadraticCurveTo(w * 0.3, h * 0.47, w * 0.43, h * 0.65); c.closePath(); c.fill();
+}
+
+const IMG = {
+  page: offscreen(132, 166, drawFlightsPage, 2),
+  notes: offscreen(500, 330, drawNotesWindow, 1),
+  app: offscreen(62, 62, c => {
+    const grad = c.createLinearGradient(0, 3, 0, 59);
+    grad.addColorStop(0, '#ffbf5e'); grad.addColorStop(1, '#f2743f');
+    c.fillStyle = grad; roundRect(c, 3, 3, 56, 56, 13); c.fill();
+    c.save(); c.translate(29, 32); c.rotate(-0.12);
+    c.fillStyle = '#fffaf0'; roundRect(c, -15, -17, 30, 34, 3); c.fill();
+    c.strokeStyle = '#d9c39a'; c.lineWidth = 1.2;
+    c.beginPath(); c.moveTo(-10, 7); c.bezierCurveTo(-4, -6, 2, 10, 10, -5); c.stroke();
+    c.restore();
+    c.save(); c.translate(41, 37); c.rotate(Math.PI / 4);
+    c.fillStyle = '#2f3b52'; c.fillRect(-3, -18, 6, 22);
+    c.fillStyle = '#f6d28b'; c.beginPath(); c.moveTo(-3, 4); c.lineTo(3, 4); c.lineTo(0, 10); c.closePath(); c.fill();
+    c.restore();
+  }),
+  shot: offscreen(108, 68, drawBeach),
+};
+
+const SHOT_BIG = (() => {
+  const c = document.createElement('canvas');
+  c.width = 284 * 2; c.height = 178 * 2;
+  c.style.width = '284px'; c.style.height = '178px';
+  const x = c.getContext('2d'); x.scale(2, 2); drawBeach(x, 284, 178);
+  return c;
+})();
+
+// ---------- What hangs on the rope ----------
+// `look` is how an item shows on the rope: a picture of what is in it, or the app's icon.
+const ITEMS = {
+  shot: { kind: 'image', look: 'photo', w: 108, h: 68, name: 'Screenshot', detail: 'PNG image', hint: 'Click to open' },
+  pdf: { kind: 'file', look: 'page', w: 64, h: 80, name: 'Flights.pdf', detail: 'PDF document, 2 pages', hint: 'Click to open' },
+  app: { kind: 'app', look: 'icon', w: 62, h: 62, name: 'Drawing app', detail: 'App, 1 window open', hint: 'Click to open' },
+  card: { kind: 'window', look: 'window', w: 128, h: 85, name: 'Trip notes', detail: 'Window of Text editor', hint: 'Click to show it' },
+};
+const ORDER = ['shot', 'pdf', 'app', 'card'];
+const WEIGHT = { image: 2.4, window: 2.1, app: 1.8, file: 1.8 };
+
+// ---------- Scene state ----------
+let S;
+
+function resetScene() {
+  S = {
+    t: 0,
+    drop: 0, dropGoal: 0, revealed: false, holdUntil: -1, awaySince: null,
+    items: ORDER.slice(), places: {}, swings: {},
+    cursor: { x: 560, y: 470 }, tween: null, lastMoveAt: 0, down: false,
+    hovered: null, hoverSince: 0,
+    preview: null, previewGrace: null, pressedPreview: false,
+    pressedItem: null,
+    win: null, chipAt: null, menu: null, drag: null,
+    leaving: [], ripple: null,
+  };
+  placeEnds();
+  ropeReset(R);
+}
+
+function placeEnds() {
+  const eased = 1 - Math.pow(1 - S.drop, 3);
+  const y = -320 + (14 + 320) * eased;
+  R.lx = 40; R.ly = y;
+  R.rx = Math.max(W - 40, 80); R.ry = y;
+}
+
+const slot = (k, n) => clamp((k + 1) / (n + 1) * 40, 1, 39);
+const goalOf = id => slot(S.items.indexOf(id), S.items.length);
+const anchorOf = id => pointAt(S.places[id] ?? goalOf(id)); // rope coordinates (below the menu bar)
+
+// The rope bounces for a few seconds after it comes down. The pointer aims at where
+// an item comes to rest, so a second rope with the same items is run until it is still.
+const restingRopes = new Map();
+function restingRope() {
+  const key = S.items.join(',');
+  if (restingRopes.has(key)) return restingRopes.get(key);
+  const r = makeRope();
+  r.lx = 40; r.ly = 14; r.rx = Math.max(W - 40, 80); r.ry = 14;
+  ropeReset(r);
+  const n = S.items.length;
+  S.items.forEach((id, k) => {
+    const weight = WEIGHT[ITEMS[id].kind];
+    const i = clamp(Math.round(slot(k, n)), 0, LAST);
+    r.w[i] += weight;
+    if (i > 0) r.w[i - 1] += weight / 2;
+    if (i < LAST) r.w[i + 1] += weight / 2;
+  });
+  for (let s = 0; s < 120 * 8; s++) ropeStep(r, 1 / 120);
+  restingRopes.set(key, r);
+  return r;
+}
+const restingAnchorOf = id => pointAt(goalOf(id), restingRope());
+
+function restingCenter(id) {
+  const a = restingAnchorOf(id), it = ITEMS[id];
+  return { x: a.x, y: MENU + a.y + 12 + it.h / 2 };
+}
+
+function clickArea(id) {
+  const a = anchorOf(id), it = ITEMS[id];
+  return { x: a.x - it.w / 2 - 8, y: a.y - 6, w: it.w + 16, h: it.h + 26 };
+}
+
+function itemCenter(id) {
+  const a = anchorOf(id), it = ITEMS[id];
+  return { x: a.x, y: MENU + a.y + 12 + it.h / 2 };
+}
+
+function itemUnder(p) {
+  const q = { x: p.x, y: p.y - MENU };
+  for (let k = S.items.length - 1; k >= 0; k--) {
+    if (inRect(q, clickArea(S.items[k]))) return S.items[k];
+  }
+  return null;
+}
+
+const ropeYAt = x => R.py[indexNearestX(x)];
+
+function isOverRope(p) {
+  if (itemUnder(p)) return true;
+  const q = { x: p.x, y: p.y - MENU };
+  return Math.abs(q.y - ropeYAt(q.x)) <= 30 && q.x >= R.lx - 20 && q.x <= R.rx + 20;
+}
+
+function isNearRope(p) {
+  const q = { x: p.x, y: p.y - MENU };
+  if (S.drop <= 0.6 || q.x < 0 || q.x > W || q.y < 0 || q.y > STRIP) return false;
+  if (itemUnder(p)) return true;
+  const y = ropeYAt(q.x);
+  return q.y >= y - 60 && q.y <= y + 140;
+}
+
+// ---------- The proposed small window ----------
+function previewRectFor(id) {
+  const a = restingAnchorOf(id), it = ITEMS[id];
+  const x = clamp(a.x - PW / 2, 12, W - 12 - PW);
+  return { x, y: MENU + a.y + 12 + it.h + 20, w: PW, h: PH, notch: a.x - x };
+}
+
+function currentPreviewRect() {
+  const p = S.preview;
+  if (!p) return null;
+  if (!p.from) return p.rect;
+  return lerpRect(p.from, p.rect, easeOut(clamp((S.t - p.movedAt) / 0.14, 0, 1)));
+}
+
+function openPreview(id) {
+  S.preview = { id, at: S.t, rect: previewRectFor(id), from: null, movedAt: S.t };
+  S.previewGrace = null;
+}
+
+function switchPreview(id) {
+  const p = S.preview;
+  p.from = currentPreviewRect();
+  p.rect = previewRectFor(id);
+  p.id = id;
+  p.movedAt = S.t;
+}
+
+function closePreview() {
+  S.preview = null;
+  S.previewGrace = null;
+}
+
+function previewContentCenter() {
+  const r = currentPreviewRect();
+  return r ? { x: r.x + 8 + 142, y: r.y + 8 + 90 } : { x: S.cursor.x, y: S.cursor.y };
+}
+
+// ---------- What the app does each frame ----------
+function reveal() {
+  S.revealed = true;
+  S.awaySince = null;
+  S.holdUntil = Math.max(S.holdUntil, S.t + 1);
+  S.dropGoal = 1;
+}
+
+function tuck() {
+  S.revealed = false;
+  S.awaySince = null;
+  S.hovered = null;
+  closePreview();
+  S.dropGoal = 0;
+}
+
+function appLogic(t) {
+  const c = S.cursor;
+
+  // As in Cuerda: a 0.3 s rest in the middle third of the menu bar brings the rope down.
+  if (!S.revealed && S.items.length > 0 && c.y <= MENU && c.x >= W / 3 && c.x <= 2 * W / 3 && t - S.lastMoveAt >= 0.3) reveal();
+
+  const canHover = S.revealed && S.drop > 0.6 && !S.drag && !S.menu;
+  const hovered = canHover ? itemUnder(c) : null;
+  if (hovered !== S.hovered) { S.hovered = hovered; S.hoverSince = t; }
+
+  // The small window opens after a 0.5 s rest on an item, follows the pointer
+  // along the rope, and closes 0.3 s after the pointer leaves the rope and the window.
+  const rect = currentPreviewRect();
+  const inPreview = !!rect && inRect(c, rect);
+  if (S.menu || S.drag || S.pressedItem || !S.revealed) {
+    if (S.preview && !S.pressedPreview) closePreview();
+  } else if (S.preview) {
+    if (hovered && hovered !== S.preview.id) switchPreview(hovered);
+    if (hovered || inPreview || isNearRope(c)) S.previewGrace = null;
+    else if (S.previewGrace === null) S.previewGrace = t;
+    else if (t - S.previewGrace >= 0.3) closePreview();
+  } else if (hovered && t - S.hoverSince >= 0.5) {
+    openPreview(hovered);
+  }
+
+  // As in Cuerda: the rope goes up after 0.7 s away from it, unless something is going on.
+  if (S.revealed) {
+    const busy = !!S.drag || !!S.pressedItem || S.pressedPreview || !!S.menu || !!S.preview || t < S.holdUntil;
+    const away = !(isOverRope(c) || c.y <= MENU || inPreview);
+    if (away && !busy) {
+      if (S.awaySince === null) S.awaySince = t;
+      else if (t - S.awaySince >= 0.7) tuck();
+    } else {
+      S.awaySince = null;
+    }
+  }
+}
+
+// A port of RopeView.tick: the drop, the slots, the weights and the swing.
+function tick(dt) {
+  if (S.drop < S.dropGoal) S.drop = Math.min(S.dropGoal, S.drop + 4.5 * dt);
+  else if (S.drop > S.dropGoal) S.drop = Math.max(S.dropGoal, S.drop - 6 * dt);
+  placeEnds();
+
+  const n = S.items.length;
+  const weights = new Float64Array(COUNT);
+  S.items.forEach((id, k) => {
+    const goal = slot(k, n);
+    let place = S.places[id] ?? goal;
+    place += (goal - place) * Math.min(1, dt * 10);
+    S.places[id] = place;
+    const weight = WEIGHT[ITEMS[id].kind];
+    const i = clamp(Math.round(place), 0, LAST);
+    weights[i] += weight;
+    if (i > 0) weights[i - 1] += weight / 2;
+    if (i < LAST) weights[i + 1] += weight / 2;
+  });
+  R.w = weights;
+  ropeStep(R, dt / 2);
+  ropeStep(R, dt / 2);
+
+  for (const id of S.items) {
+    const a = pointAt(S.places[id]);
+    const sw = S.swings[id] || (S.swings[id] = { angle: 0, speed: 0, lastX: null, velocity: null });
+    const velocity = (a.x - (sw.lastX ?? a.x)) / dt;
+    const acceleration = clamp((velocity - (sw.velocity ?? velocity)) / dt, -30000, 30000);
+    sw.lastX = a.x;
+    sw.velocity = velocity;
+    const angular = -(2400 / 46) * Math.sin(sw.angle) - 2.6 * sw.speed - (acceleration / 46) * Math.cos(sw.angle);
+    sw.speed += angular * dt;
+    sw.angle = clamp(sw.angle + sw.speed * dt, -0.8, 0.8);
+  }
+}
+
+// ---------- The script: pointer moves and clicks ----------
+function moveTo(target, dur) {
+  const to = typeof target === 'function' ? target() : target;
+  S.tween = { t0: S.t, dur, from: { x: S.cursor.x, y: S.cursor.y }, to };
+}
+
+function ripple() { S.ripple = { at: S.t, x: S.cursor.x, y: S.cursor.y }; }
+
+function pressPreview() { S.down = true; S.pressedPreview = true; ripple(); }
+
+function clickPreviewToOpen() {
+  S.down = false;
+  S.pressedPreview = false;
+  const r = currentPreviewRect();
+  if (!r) return;
+  // The small picture grows into the real window, at the window's own place.
+  S.win = { at: S.t, from: { x: r.x + 8 + 6, y: r.y + 8, w: 272, h: 180 } };
+  closePreview();
+  tuck(); // As in Cuerda: opening something from the rope sends the rope up.
+}
+
+function openMenu() {
+  const id = itemUnder(S.cursor);
+  if (!id) return;
+  S.menu = { id, x: S.cursor.x + 1, y: S.cursor.y + 1, at: S.t };
+  ripple();
+}
+
+const MENU_ROWS = [16, 38, 71]; // row centres: Open, Show in Finder, Take Off the Rope
+const menuRowCenter = row => ({ x: S.menu.x + 95, y: S.menu.y + MENU_ROWS[row] });
+
+function menuRowAt(p) {
+  const m = S.menu;
+  if (!m || p.x < m.x || p.x > m.x + 190) return -1;
+  const y = p.y - m.y;
+  if (y >= 5 && y < 27) return 0;
+  if (y >= 27 && y < 49) return 1;
+  if (y >= 60 && y < 82) return 2;
+  return -1;
+}
+
+function removeItem(id, fade) {
+  const k = S.items.indexOf(id);
+  if (k < 0) return;
+  if (fade) S.leaving.push({ id, at: S.t, a: anchorOf(id), angle: S.swings[id] ? S.swings[id].angle : 0 });
+  S.items.splice(k, 1);
+  delete S.places[id];
+  delete S.swings[id];
+}
+
+function chooseTakeOff() {
+  const id = S.menu && S.menu.id;
+  ripple();
+  S.menu = null;
+  if (id) removeItem(id, true);
+}
+
+function pressItem() {
+  S.pressedItem = itemUnder(S.cursor);
+  S.down = true;
+  ripple();
+}
+
+function startDrag() {
+  const id = S.pressedItem;
+  if (!id) return;
+  const a = anchorOf(id), it = ITEMS[id];
+  S.drag = { id, offX: S.cursor.x - (a.x - it.w / 2), offY: S.cursor.y - (MENU + a.y + 12) };
+  S.pressedItem = null;
+}
+
+function dropOnWindow() {
+  if (!S.drag) return;
+  const id = S.drag.id;
+  S.drag = null;
+  S.down = false;
+  removeItem(id, false); // As in Cuerda: a drag that lands somewhere takes the item off the rope.
+  S.chipAt = S.t;
+}
+
+const EVENTS = [
+  [0.3, () => moveTo({ x: 482, y: 11 }, 1.0)],
+  // The rope comes down by itself after the pointer rests (about 1.6 s).
+  [3.0, () => moveTo(() => restingCenter('pdf'), 0.7)],
+  // The small window opens by itself after a 0.5 s rest on the item.
+  [5.6, () => moveTo(() => restingCenter('app'), 0.6)],
+  [7.1, () => moveTo(() => restingCenter('card'), 0.6)],
+  [8.5, () => moveTo(previewContentCenter, 0.45)],
+  [9.2, pressPreview],
+  [9.32, clickPreviewToOpen],
+  [10.2, () => moveTo({ x: 420, y: 470 }, 0.7)],
+  [11.4, () => moveTo({ x: 470, y: 11 }, 0.8)],
+  // The rope comes back down by itself, with the card still on it.
+  [14.6, () => moveTo(() => restingCenter('shot'), 0.7)],
+  [15.45, openMenu],
+  [15.9, () => moveTo(() => menuRowCenter(2), 0.4)],
+  [16.5, chooseTakeOff],
+  // Back to the rope at once: as in Cuerda, the rope goes up 0.7 s after the pointer leaves it.
+  [16.55, () => moveTo(() => restingCenter('pdf'), 0.45)],
+  [17.15, pressItem],
+  [17.3, startDrag],
+  [17.35, () => moveTo({ x: 300, y: 420 }, 1.1)],
+  [18.6, dropOnWindow],
+  [19.0, () => moveTo({ x: 600, y: 520 }, 0.8)],
+  // The pointer is away from the rope now, so the rope goes up by itself.
+];
+
+function update(t, dt) {
+  const before = S.t;
+  S.t = t;
+  for (const [at, run] of EVENTS) if (at > before && at <= t) run();
+
+  if (S.tween) {
+    const tw = S.tween;
+    const u = clamp((t - tw.t0) / tw.dur, 0, 1);
+    const e = easeInOut(u);
+    const x = lerp(tw.from.x, tw.to.x, e), y = lerp(tw.from.y, tw.to.y, e);
+    if (x !== S.cursor.x || y !== S.cursor.y) S.lastMoveAt = t;
+    S.cursor = { x, y };
+    if (u >= 1) S.tween = null;
+  }
+
+  appLogic(t);
+  tick(dt);
+  S.leaving = S.leaving.filter(l => t - l.at < 0.3);
+}
+
+// ---------- Drawing the rope (a port of RopeView.draw) ----------
+function setShadow(c, alpha, blur, offsetY) {
+  c.shadowColor = 'rgba(0,0,0,' + alpha + ')';
+  c.shadowBlur = blur * 1.4 * scaleK;
+  c.shadowOffsetX = 0;
+  c.shadowOffsetY = offsetY * scaleK;
+}
+
+function ropePath(c) {
+  c.beginPath();
+  c.moveTo(R.px[0], R.py[0]);
+  for (let i = 0; i < LAST; i++) {
+    const i0 = Math.max(i - 1, 0), i3 = Math.min(i + 2, LAST);
+    c.bezierCurveTo(
+      R.px[i] + (R.px[i + 1] - R.px[i0]) / 6, R.py[i] + (R.py[i + 1] - R.py[i0]) / 6,
+      R.px[i + 1] - (R.px[i3] - R.px[i]) / 6, R.py[i + 1] - (R.py[i3] - R.py[i]) / 6,
+      R.px[i + 1], R.py[i + 1]);
+  }
+}
+
+function drawRope(c) {
+  c.save();
+  c.lineCap = 'round'; c.lineJoin = 'round';
+  c.save();
+  setShadow(c, 0.3, 3, 2);
+  ropePath(c);
+  c.strokeStyle = 'rgb(140,102,61)'; c.lineWidth = 5; c.stroke();
+  c.restore();
+  ropePath(c);
+  c.strokeStyle = 'rgb(222,186,130)'; c.lineWidth = 3; c.setLineDash([4, 3]); c.stroke();
+  c.restore();
+}
+
+function drawPin(c) {
+  roundRect(c, -4, -6, 8, 22, 2.5);
+  c.fillStyle = 'rgb(240,209,156)'; c.fill();
+  c.lineWidth = 0.8; c.strokeStyle = 'rgb(168,128,79)'; c.stroke();
+}
+
+function drawItem(c, id, anchor, angle, alpha) {
+  const it = ITEMS[id];
+  const scale = S.pressedItem === id ? 0.95 : (S.hovered === id ? 1.06 : 1);
+  c.save();
+  c.globalAlpha = alpha;
+  c.translate(anchor.x, anchor.y);
+  c.rotate(-angle); // A positive angle swings right.
+  c.scale(scale, scale);
+  const bx = -it.w / 2, by = 12;
+  if (it.look === 'icon') {
+    c.save(); setShadow(c, 0.32, 7, 4); c.drawImage(IMG[id], bx, by, it.w, it.h); c.restore();
+  } else if (it.look === 'photo') {
+    c.save(); setShadow(c, 0.32, 7, 4); roundRect(c, bx - 4, by - 4, it.w + 8, it.h + 8, 5); c.fillStyle = '#fff'; c.fill(); c.restore();
+    c.save(); roundRect(c, bx, by, it.w, it.h, 2); c.clip(); c.drawImage(IMG[id], bx, by, it.w, it.h); c.restore();
+  } else if (it.look === 'page') {
+    // A small picture of the first page.
+    c.save(); setShadow(c, 0.32, 7, 4); c.fillStyle = '#fff'; c.fillRect(bx, by, it.w, it.h); c.restore();
+    c.drawImage(IMG.page, bx, by, it.w, it.h);
+    c.lineWidth = 0.5; c.strokeStyle = 'rgba(0,0,0,.2)'; c.strokeRect(bx + 0.25, by + 0.25, it.w - 0.5, it.h - 0.5);
+  } else {
+    // A small picture of the window itself, as it was when it was hung.
+    c.save(); setShadow(c, 0.32, 7, 4); roundRect(c, bx, by, it.w, it.h, 3.5); c.fillStyle = '#fff'; c.fill(); c.restore();
+    c.save(); roundRect(c, bx, by, it.w, it.h, 3.5); c.clip(); c.drawImage(IMG.notes, bx, by, it.w, it.h); c.restore();
+    roundRect(c, bx + 0.25, by + 0.25, it.w - 0.5, it.h - 0.5, 3.3);
+    c.lineWidth = 0.5; c.strokeStyle = 'rgba(0,0,0,.28)'; c.stroke();
+  }
+  drawPin(c);
+  c.restore();
+}
+
+function drawCanvas() {
+  g.setTransform(scaleK, 0, 0, scaleK, 0, 0);
+  g.imageSmoothingQuality = 'high'; // the small pictures are big images drawn small
+  g.clearRect(0, 0, W, H);
+  g.save();
+  g.translate(0, MENU);
+  g.beginPath(); g.rect(0, 0, W, STRIP); g.clip();
+  drawRope(g);
+  for (const l of S.leaving) {
+    const u = clamp((S.t - l.at) / 0.3, 0, 1);
+    drawItem(g, l.id, l.a, l.angle, 1 - u);
+  }
+  for (const id of S.items) {
+    drawItem(g, id, anchorOf(id), S.swings[id] ? S.swings[id].angle : 0, 1);
+  }
+  g.restore();
+}
+
+// ---------- Everything else on the screen ----------
+let shownPreview = null;
+
+function fillPreview(id) {
+  const it = ITEMS[id];
+  pvContent.replaceChildren();
+  if (id === 'pdf') {
+    pvContent.append($('tpl-pdf').content.cloneNode(true));
+  } else if (id === 'app') {
+    pvContent.append($('tpl-app').content.cloneNode(true));
+  } else if (id === 'card') {
+    const holder = document.createElement('div');
+    holder.className = 'pv-win';
+    const copy = notes.cloneNode(true);
+    copy.removeAttribute('id');
+    copy.querySelectorAll('[id]').forEach(n => n.removeAttribute('id'));
+    copy.style.cssText = 'display:block;left:0;top:0;opacity:1;transform:scale(' + (272 / WIN.w) + ');box-shadow:0 0 0 .5px rgba(0,0,0,.25);';
+    holder.append(copy);
+    pvContent.append(holder);
+  } else {
+    pvContent.append(SHOT_BIG);
+  }
+  pvName.textContent = it.name;
+  pvDetail.textContent = it.detail;
+  pvHint.textContent = it.hint;
+}
+
+const fmt = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+
+function render() {
+  drawCanvas();
+  const t = S.t;
+  const endFade = clamp((t - (LOOP - 0.8)) / 0.8, 0, 1);
+
+  // The real window.
+  if (S.win) {
+    const u = easeOut(clamp((t - S.win.at) / 0.45, 0, 1));
+    const f = S.win.from;
+    const x = lerp(f.x, WIN.x, u), y = lerp(f.y, WIN.y, u);
+    const sx = lerp(f.w, WIN.w, u) / WIN.w, sy = lerp(f.h, WIN.h, u) / WIN.h;
+    notes.style.display = 'block';
+    notes.style.transform = 'translate(' + (x - WIN.x) + 'px,' + (y - WIN.y) + 'px) scale(' + sx + ',' + sy + ')';
+    notes.style.opacity = String(1 - endFade);
+  } else {
+    notes.style.display = 'none';
+  }
+  chip.style.opacity = S.chipAt === null ? '0' : String(clamp((t - S.chipAt) / 0.2, 0, 1));
+
+  // The small window.
+  if (S.preview) {
+    const r = currentPreviewRect();
+    if (shownPreview !== S.preview.id) { fillPreview(S.preview.id); shownPreview = S.preview.id; }
+    const e = easeOut(clamp((t - S.preview.at) / 0.16, 0, 1));
+    preview.style.display = 'block';
+    preview.style.left = r.x + 'px';
+    preview.style.top = r.y + 'px';
+    preview.style.setProperty('--nx', r.notch + 'px');
+    preview.style.opacity = String(e);
+    preview.style.transform = 'translateY(' + ((1 - e) * -6) + 'px) scale(' + (0.94 + 0.06 * e) + ')';
+    preview.classList.toggle('pressed', S.pressedPreview);
+  } else {
+    preview.style.display = 'none';
+    shownPreview = null;
+  }
+
+  // The right-click menu.
+  if (S.menu) {
+    ctxMenu.style.display = 'block';
+    ctxMenu.style.left = S.menu.x + 'px';
+    ctxMenu.style.top = S.menu.y + 'px';
+    const row = menuRowAt(S.cursor);
+    ctxRows.forEach((el, i) => el.classList.toggle('hi', i === row));
+  } else {
+    ctxMenu.style.display = 'none';
+  }
+
+  // The drag image.
+  if (S.drag) {
+    dragImg.style.display = 'block';
+    dragImg.style.left = (S.cursor.x - S.drag.offX) + 'px';
+    dragImg.style.top = (S.cursor.y - S.drag.offY) + 'px';
+  } else {
+    dragImg.style.display = 'none';
+  }
+
+  // The pointer and the click ring.
+  const fadeIn = clamp(t / 0.3, 0, 1);
+  cursorEl.style.transform = 'translate(' + (S.cursor.x - 2) + 'px,' + (S.cursor.y - 2) + 'px) scale(' + (S.down ? 0.9 : 1) + ')';
+  cursorEl.style.opacity = String(Math.min(fadeIn, 1 - endFade));
+  if (S.ripple && t - S.ripple.at < 0.4) {
+    const u = (t - S.ripple.at) / 0.4;
+    rippleEl.style.left = S.ripple.x + 'px';
+    rippleEl.style.top = S.ripple.y + 'px';
+    rippleEl.style.opacity = String(0.7 * (1 - u));
+    rippleEl.style.transform = 'scale(' + (0.4 + u) + ')';
+  } else {
+    rippleEl.style.opacity = '0';
+  }
+
+  // The steps and the clock.
+  let step = 0;
+  STEP_STARTS.forEach((start, i) => { if (t >= start) step = i; });
+  stepBtns.forEach((b, i) => { if (i === step) b.setAttribute('aria-current', 'step'); else b.removeAttribute('aria-current'); });
+  clockEl.textContent = fmt(t) + ' / ' + fmt(LOOP);
+}
+
+// ---------- Playing, pausing and jumping ----------
+// Cuerda moves the rope on a 60 Hz timer. The demo moves in the same fixed steps,
+// so the rope moves the same way on a 60 Hz, a 120 Hz or a slow display.
+const STEP = 1 / 60;
+let paused = false;
+let last = null;
+let carry = 0;
+
+function seek(target) {
+  resetScene();
+  let t = 0;
+  while (t + STEP <= target + 1e-9) { t += STEP; update(t, STEP); }
+  render();
+}
+
+function updateButtons() {
+  playBtn.textContent = paused ? 'Play' : 'Pause';
+  if (!paused) $('rmNote').hidden = true;
+}
+
+// One animation frame: as many 1/60 s steps as the time since the last frame holds.
+// The steps are rounded, so the jitter of a 60 Hz display gives one step each frame.
+// After a long gap (a hidden tab), the demo goes on from where it was.
+function frame(now) {
+  if (last === null) last = now;
+  carry += Math.min((now - last) / 1000, 0.1);
+  last = now;
+  const steps = Math.round(carry / STEP);
+  carry -= steps * STEP;
+  if (!paused) {
+    for (let i = 0; i < steps; i++) {
+      let t = S.t + STEP;
+      if (t >= LOOP) { resetScene(); t = STEP; }
+      update(t, STEP);
+    }
+  }
+  render();
+}
+
+function loop(now) {
+  frame(now);
+  requestAnimationFrame(loop);
+}
+
+function layout() {
+  const s = frameEl.clientWidth / W;
+  stage.style.transform = 'scale(' + s + ')';
+  scaleK = (window.devicePixelRatio || 1) * Math.max(s, 0.5);
+  canvas.width = Math.round(W * scaleK);
+  canvas.height = Math.round(H * scaleK);
+}
+
+// The drag image is the same picture of the first page.
+const dragCtx = dragImg.getContext('2d');
+dragCtx.imageSmoothingQuality = 'high';
+dragCtx.drawImage(IMG.page, 0, 0, 192, 240);
+dragCtx.strokeStyle = 'rgba(0,0,0,.25)'; dragCtx.lineWidth = 1.5; dragCtx.strokeRect(0.75, 0.75, 190.5, 238.5);
+
+playBtn.addEventListener('click', () => { paused = !paused; updateButtons(); });
+replayBtn.addEventListener('click', () => { seek(0); paused = false; updateButtons(); });
+stepBtns.forEach(b => b.addEventListener('click', () => { seek(parseFloat(b.dataset.t)); paused = false; updateButtons(); }));
+document.addEventListener('keydown', e => {
+  if (e.code === 'Space' && e.target === document.body) { e.preventDefault(); paused = !paused; updateButtons(); }
+});
+new ResizeObserver(() => { layout(); render(); }).observe(frameEl);
+
+// Start. "?t=9.3&still=1" shows one moment and stops there.
+resetScene();
+layout();
+const query = new URLSearchParams(location.search);
+const startAt = parseFloat(query.get('t'));
+if (Number.isFinite(startAt)) {
+  seek(clamp(startAt, 0, LOOP - 0.01));
+} else if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  // The Mac asks for less motion: show one moment, and play only when asked.
+  seek(4.6);
+  paused = true;
+  $('rmNote').hidden = false;
+}
+if (query.has('still')) paused = true;
+
+// "?trace=1" writes the scene state every 0.1 s into the page, for checking the script.
+if (query.has('trace')) {
+  resetScene();
+  const rows = ['t drop goal rev cx cy hovered preview away ropeMaxY items flags'];
+  let t = 0, next = 0;
+  while (t < LOOP - 0.02) {
+    t += STEP;
+    update(t, STEP);
+    if (t >= next) {
+      next += 0.1;
+      rows.push([t.toFixed(2), S.drop.toFixed(2), S.dropGoal, S.revealed ? 'R' : '-',
+        Math.round(S.cursor.x), Math.round(S.cursor.y), S.hovered || '-', S.preview ? S.preview.id : '-',
+        S.awaySince === null ? '-' : S.awaySince.toFixed(2), Math.round(Math.max(...R.py)), S.items.join(','),
+        (S.menu ? 'M' : '') + (S.drag ? 'D' : '') + (S.pressedItem ? 'P' : '') + (S.win ? 'W' : '') + (S.chipAt !== null ? 'C' : '') || '-'].join(' '));
+    }
+  }
+  // Then feed the live loop 30 s of frame times at several display rates. It must keep
+  // time (t = 7.50, after one restart). At 60 Hz, even with jitter, it takes one step each frame.
+  const wasPaused = paused;
+  for (const [hz, jitter] of [[30, 0], [60, 0], [60, 1.5], [120, 0], [144, 0]]) {
+    seek(0);
+    paused = false; last = 1000; carry = 0;
+    let wraps = 0, uneven = 0, before = S.t, seed = 1;
+    for (let i = 1; i <= 30 * hz; i++) {
+      seed = (seed * 16807) % 2147483647;
+      frame(1000 + i * 1000 / hz + jitter * (2 * seed / 2147483647 - 1));
+      if (S.t < before) wraps++;
+      else if (hz === 60 && Math.abs(S.t - before - STEP) > 1e-6) uneven++;
+      before = S.t;
+    }
+    rows.push('live loop at ' + hz + ' Hz' + (jitter ? ' with jitter' : '') + ', 30 s: t=' + S.t.toFixed(2) +
+      ' wraps=' + wraps + (hz === 60 ? ' uneven frames=' + uneven : '') + ' items=' + S.items.join(','));
+  }
+  paused = wasPaused;
+  last = null; carry = 0;
+  const pre = document.createElement('pre');
+  pre.id = 'trace';
+  pre.textContent = rows.join('\n');
+  document.body.append(pre);
+  seek(0);
+}
+updateButtons();
+render();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
