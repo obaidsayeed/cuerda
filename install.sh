@@ -23,10 +23,15 @@ if ! bash "$HERE/scripts/build-app.sh" >"$HERE/build.log" 2>&1; then
 fi
 
 # Quit a running copy first, so the new one can take its place.
+# Cuerda quits as it does from its menu: hidden windows go back on the screen,
+# and the new copy puts their cards back on the rope.
 if pgrep -x Cuerda >/dev/null 2>&1; then
   step "Quitting the running Cuerda"
   pkill -x Cuerda || true
-  sleep 1
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    pgrep -x Cuerda >/dev/null 2>&1 || break
+    sleep 1
+  done
 fi
 
 step "Putting Cuerda in ~/Applications"

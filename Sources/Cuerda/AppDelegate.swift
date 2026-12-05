@@ -15,6 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
     private var hoverMonitor: Any?
     private var hoverCheck: DispatchWorkItem?
+    private var stopSignal: DispatchSourceSignal?
 
     // A window drag: the lowest the pointer has been (AppKit y), whether it has
     // risen far enough to hang the window, and the rope showing a gap for it.
@@ -27,6 +28,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Shows whether this copy has its permissions, for example after an update.
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown"
         windowLog.notice("launch: version \(version, privacy: .public), accessibility \(WindowControl.isAllowed(ask: false), privacy: .public), screen recording \(WindowPicture.isAllowed, privacy: .public)")
+
+        // A stop from outside, such as `pkill` in install.sh, quits like Quit does:
+        // hidden windows go back on the screen, and their cards stay saved.
+        signal(SIGTERM, SIG_IGN)
+        let stop = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        stop.setEventHandler {
+            MainActor.assumeIsolated {
+                windowLog.notice("SIGTERM: quitting")
+                NSApp.terminate(nil)
+            }
+        }
+        stop.resume()
+        stopSignal = stop
 
         dragWatcher = DragWatcher()
         dragWatcher.onBegan = { [weak self] drag in self?.dragBegan(drag) }

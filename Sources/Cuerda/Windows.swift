@@ -208,6 +208,27 @@ enum WindowControl {
                           windowID: dragged.id, frame: frame)
     }
 
+    /// Finds a saved card's window again after Cuerda restarts: the same app process,
+    /// still running the same app, with a window of the same number. Nil when the
+    /// window closed, its app quit, or Cuerda may not use Accessibility. Never moves
+    /// or shows the window.
+    static func reattach(_ saved: SavedWindow, appURL: URL) -> HungWindow? {
+        guard isAllowed(ask: false),
+              let running = NSRunningApplication(processIdentifier: saved.pid), !running.isTerminated,
+              running.bundleURL?.standardizedFileURL.path == appURL.standardizedFileURL.path
+        else { return nil }
+        let app = AXUIElementCreateApplication(saved.pid)
+        guard let windows = copy(app, "AXWindows") as? [AXUIElement] else { return nil }
+        for element in windows {
+            var number: CGWindowID = 0
+            guard axWindowNumber(element, &number) == .success, number == saved.windowID else { continue }
+            let title = copy(element, "AXTitle") as? String ?? saved.title
+            return HungWindow(element: element, app: app, pid: saved.pid, title: title,
+                              windowID: saved.windowID, frame: saved.frame)
+        }
+        return nil
+    }
+
     /// Whether Stage Manager is on. It sets windows aside as small thumbnails.
     static var stageManagerIsOn: Bool {
         UserDefaults(suiteName: "com.apple.WindowManager")?.bool(forKey: "GloballyEnabled") ?? false

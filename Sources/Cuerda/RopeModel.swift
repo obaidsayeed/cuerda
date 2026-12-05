@@ -1,7 +1,17 @@
 import AppKit
 import ApplicationServices
 
-/// What hangs on one rope, in order, and saving it. Windows are never saved.
+/// The saved form of a window's card. A window keeps its number only while it is
+/// open, and its app keeps its process ID only while it runs.
+struct SavedWindow: Codable, Equatable {
+    let windowID: CGWindowID
+    let pid: pid_t
+    let title: String
+    let frame: CGRect
+}
+
+/// What hangs on one rope, in order, and saving it. A window's card is saved too,
+/// and comes back after Cuerda restarts if its window is still open.
 @MainActor
 final class RopeModel {
     let displayID: String
@@ -9,14 +19,19 @@ final class RopeModel {
     /// Runs after every change.
     var onChange: (() -> Void)?
 
+    /// Finds a saved window again, from its card and its app's bundle. Tests replace it.
+    static var reattach: (SavedWindow, URL) -> HungWindow? = { WindowControl.reattach($0, appURL: $1) }
+
     private var key: String { "rope.\(displayID)" }
 
-    /// The saved form of one file or app.
+    /// The saved form of one item. `window` is nil for a file or app, and in ropes
+    /// saved by older versions.
     private struct Saved: Codable {
         let id: UUID
         let path: String
         let kind: ItemKind
         let bookmark: Data?
+        var window: SavedWindow?
     }
 
     init(displayID: String) {
@@ -155,8 +170,9 @@ final class RopeModel {
             items = kept
             changed()
         } else if framesMoved {
-            // Only where windows go back to changed: nothing to save or redraw.
+            // Only where windows go back to changed: nothing to redraw.
             items = kept
+            save()
         }
     }
 
@@ -200,20 +216,35 @@ final class RopeModel {
     }
 
     private func save() {
-        let saved = items.compactMap { item -> Saved? in
-            item.kind == .window ? nil : Saved(id: item.id, path: item.url.path, kind: item.kind, bookmark: item.bookmark)
+        let saved = items.map { item in
+            Saved(id: item.id, path: item.url.path, kind: item.kind, bookmark: item.bookmark,
+                  window: item.window.map { SavedWindow(windowID: $0.windowID, pid: $0.pid, title: $0.title, frame: $0.frame) })
         }
         if let data = try? JSONEncoder().encode(saved) {
             UserDefaults.standard.set(data, forKey: key)
         }
     }
 
+    /// Files and apps come back as they were saved; prune checks them later. A window's
+    /// card comes back only if its window is still open.
     private func load() {
         guard let data = UserDefaults.standard.data(forKey: key),
               let saved = try? JSONDecoder().decode([Saved].self, from: data) else { return }
+        var windowsBack = 0, windowsGone = 0
         items = saved.compactMap { s in
-            guard s.kind != .window else { return nil }
-            return RopeItem(id: s.id, url: URL(fileURLWithPath: s.path), kind: s.kind, bookmark: s.bookmark, window: nil)
+            let url = URL(fileURLWithPath: s.path)
+            guard s.kind == .window else {
+                return RopeItem(id: s.id, url: url, kind: s.kind, bookmark: s.bookmark, window: nil)
+            }
+            guard let card = s.window, let window = Self.reattach(card, url) else {
+                windowsGone += 1
+                return nil
+            }
+            windowsBack += 1
+            return RopeItem(id: s.id, url: url, kind: .window, bookmark: nil, window: window)
+        }
+        if windowsBack + windowsGone > 0 {
+            windowLog.notice("load: \(windowsBack, privacy: .public) window cards back on rope \(self.displayID, privacy: .public), \(windowsGone, privacy: .public) gone")
         }
     }
 }
