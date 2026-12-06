@@ -5,10 +5,10 @@ Hang apps, files, screenshots and windows on it by dragging them there. Each
 item shows a small picture of what is in it. Rest the pointer on an item to see
 it bigger, and click to open it. It stays on the rope until you take it off.
 
-![The rope comes down, and a small window shows each item that the pointer rests on](docs/demo-look.gif)
+![A PDF, a picture and a window are dragged up to the rope. The pointer rests on each item, a click brings the window back, and the picture comes off the rope](docs/demo.gif)
 
-*An animated mock-up, made in the browser. It is not a recording of the app.
-[Play the whole demo](https://obaidsayeed.github.io/cuerda/).*
+*A recording of the app. The GIFs further down are animated mock-ups, made in
+the browser. [Play the whole mock-up demo](https://obaidsayeed.github.io/cuerda/).*
 
 The rope only points at things. Dropping a file on the rope never moves or
 changes it. Dragging something off offers an alias or a copy, never a move.
@@ -164,8 +164,9 @@ pictures, and the rope's model.
 To make a release zip, run `bash scripts/make-release.sh`. It needs the
 "Cuerda" certificate and a clean working tree.
 
-The demo is `docs/index.html`. Open it in a browser to play it. The GIFs in
-`docs/` show parts of this page.
+`docs/demo.gif` is a recording of the app. The mock-up demo is
+`docs/index.html`. Open it in a browser to play it. The other GIFs in `docs/`
+show parts of this page.
 
 ## License
 
