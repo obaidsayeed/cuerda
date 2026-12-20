@@ -62,6 +62,9 @@ named "Cuerda" in your keychain, and each build is then signed with it.
   down. Let go near the rope.
 - **A window:** drag the window by its title bar down a little, then up to the
   rope. The window minimizes, and a picture of it hangs on the rope.
+  With Tesela (a window tiling app) also open, hold
+  **Option** during the drag. A plain drag is then for Tesela, and the rope
+  stays up.
 - **Screenshots:** new screenshots hang on the rope by themselves. Turn this
   off in the menu with **Hang New Screenshots**.
 

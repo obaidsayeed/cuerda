@@ -220,7 +220,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         var target: RopeController?
-        if isArmed, let screen = NSScreen.under(p), let controller = controller(for: screen) {
+        // With Tesela running, a plain drag is for Tesela and the rope stays up. Like
+        // Tesela, this reads the keys at each move, and the last move decides the
+        // release, so only one of the two apps takes the window.
+        if isArmed, TilingApp.ropeTakesWindowDrag(), let screen = NSScreen.under(p), let controller = controller(for: screen) {
             let top = screen.visibleFrame.maxY
             // The top 6 pt belong to macOS's own fill-the-screen tiling.
             if p.y > top - RopeController.stripHeight && p.y <= top - 6 { target = controller }

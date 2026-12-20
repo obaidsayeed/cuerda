@@ -94,3 +94,26 @@ enum Settings {
         set { defaults.set(newValue, forKey: "askedForScreenRecording") }
     }
 }
+
+/// Tesela, the app that tiles a window when it is dragged. Both apps see every window
+/// drag, so they share it by one rule: while Tesela tiles, the rope stays up.
+enum TilingApp {
+    static let bundleID = "app.tesela.Tesela"
+
+    /// Whether the rope takes a window drag.
+    /// - Tesela does not run: always.
+    /// - Tesela runs: only while Tesela does nothing. That is with Option held, or,
+    ///   when Tesela is set to tile only with Shift, without Shift.
+    static func ropeTakesWindowDrag(teselaRuns: Bool, option: Bool, shift: Bool, teselaNeedsShift: Bool) -> Bool {
+        guard teselaRuns else { return true }
+        return option || (teselaNeedsShift && !shift)
+    }
+
+    static func ropeTakesWindowDrag() -> Bool {
+        let runs = !NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty
+        guard runs else { return true }
+        let flags = NSEvent.modifierFlags
+        let needsShift = CFPreferencesCopyAppValue("windowDragNeedsShift" as CFString, bundleID as CFString) as? Bool ?? false
+        return ropeTakesWindowDrag(teselaRuns: true, option: flags.contains(.option), shift: flags.contains(.shift), teselaNeedsShift: needsShift)
+    }
+}
